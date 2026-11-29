@@ -10,7 +10,8 @@
 #   vLLM-Omni (opt-in, OFF)                 -> INCLUDE_VLLM_OMNI
 #   vLLM-GGUF-plugin (opt-in, OFF)          -> INCLUDE_VLLM_GGUF
 #   SGLang (isolated venv)                  -> INCLUDE_SGLANG
-#   Strata (Qwen3.8-Flash-Next + Inkling-2-Mini engines) -> INCLUDE_STRATA
+#   Strata Qwen3.8-Flash-Next engine -> INCLUDE_STRATA
+#   Strata Inkling-2-Mini engine     -> INCLUDE_INKLING (opt-in)
 #   Edge0 (latent-MoE engine, 145B/120B)     -> INCLUDE_EDGE0
 #   stable-diffusion.cpp (opt-in, OFF)      -> INCLUDE_SD
 #   Hindsight hs-decide-1-flash (opt-in,OFF)-> INCLUDE_HSDECIDE
@@ -64,6 +65,9 @@ ARG INCLUDE_VLLM_OMNI=0
 ARG INCLUDE_VLLM_GGUF=0
 ARG INCLUDE_SGLANG=0
 ARG INCLUDE_STRATA=1
+# Inkling is opt-in (default 0): the dual-A2 EP2 build was slower than Qwen for
+# long agent sessions. INCLUDE_STRATA=0 always wins and removes the venv too.
+ARG INCLUDE_INKLING=0
 # Edge0 (edge0-strata engine + Python server) is opt-in (default 0) as of
 # 2026-11-16: the 120B pack ran ~14 tok/s on 2x A2 and lost to the 27B model on
 # quality, so the engine is out of the default image. --edge0 brings it back.
@@ -270,9 +274,9 @@ RUN if [ "$INCLUDE_SGLANG" = "1" ]; then \
         echo "INCLUDE_SGLANG=0 -> skipping SGLang install (empty venv placeholder)"; \
     fi
 
-# Build Strata: native C++/CUDA engines (sm_86, Tesla A2 pair) + Python venv.
-# The same checkout builds the Qwen engine and Inkling-2-Mini's strata-inkling
-# shape engine, then packages both as Strata components.
+# Build Strata: native C++/CUDA Qwen engine (sm_86, Tesla A2 pair) + Python venv.
+# Inkling-2-Mini's strata-inkling shape engine is opt-in and built from the same
+# checkout only when INCLUDE_INKLING=1.
 # No torch, no CUDA pip wheels - the engine links this image's CUDA libs, so
 # the image delta is ~1 GB (vs ~30 GB for the SGLang venv). Compiled here like
 # llama.cpp; the runtime only executes the binary.
@@ -282,6 +286,7 @@ FROM builder-base AS strata-build
 # where install-strata.sh resolves it to the current release itself.
 ARG STRATA_COMMIT_HASH=latest
 ARG INCLUDE_STRATA=1
+ARG INCLUDE_INKLING=0
 ARG STRATA_BUILD_VISION=1
 ARG STRATA_BUILD_SPLIT=0
 COPY install-strata.sh /build/
@@ -292,7 +297,7 @@ RUN if [ "$INCLUDE_STRATA" = "1" ]; then \
             python3.12-venv unzip \
             && rm -rf /var/lib/apt/lists/* \
             && STRATA_BUILD_VISION="${STRATA_BUILD_VISION}" STRATA_BUILD_SPLIT="${STRATA_BUILD_SPLIT}" \
-               bash /build/install-strata.sh "${STRATA_COMMIT_HASH}"; \
+               STRATA_BUILD_INKLING="${INCLUDE_INKLING}" bash /build/install-strata.sh "${STRATA_COMMIT_HASH}"; \
     else \
         echo "INCLUDE_STRATA=0 -> skipping Strata build"; \
         mkdir -p /install/strata/terminal/.venv/bin; \
@@ -381,6 +386,7 @@ ARG INCLUDE_VLLM_OMNI=0
 ARG INCLUDE_VLLM_GGUF=0
 ARG INCLUDE_SGLANG=0
 ARG INCLUDE_STRATA=1
+ARG INCLUDE_INKLING=0
 ARG INCLUDE_EDGE0=0
 ARG INCLUDE_SD=0
 ARG INCLUDE_HSDECIDE=0
@@ -393,6 +399,7 @@ ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     INCLUDE_VLLM_GGUF=${INCLUDE_VLLM_GGUF} \
     INCLUDE_SGLANG=${INCLUDE_SGLANG} \
     INCLUDE_STRATA=${INCLUDE_STRATA} \
+    INCLUDE_INKLING=${INCLUDE_INKLING} \
     INCLUDE_EDGE0=${INCLUDE_EDGE0} \
     INCLUDE_SD=${INCLUDE_SD} \
     INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}
@@ -590,7 +597,11 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     fi && \
     if [ "$INCLUDE_STRATA" = "1" ]; then \
         echo "strata: ${STRATA_COMMIT_HASH} (engine arch ${CMAKE_CUDA_ARCHITECTURES:-86})" >> /versions.txt; \
-        echo "strata-inkling: ${STRATA_COMMIT_HASH} (same Strata build)" >> /versions.txt; \
+        if [ "$INCLUDE_INKLING" = "1" ]; then \
+            echo "strata-inkling: ${STRATA_COMMIT_HASH} (same Strata build)" >> /versions.txt; \
+        else \
+            echo "strata-inkling: disabled (INCLUDE_INKLING=0)" >> /versions.txt; \
+        fi; \
         if [ -x /opt/strata/terminal/engine/strata-split ]; then \
             echo "strata-split: built (2 cards)" >> /versions.txt; \
         else \
@@ -638,6 +649,7 @@ ARG INCLUDE_AUDIOCPP=0
 ARG INCLUDE_LLAMA_SWAP=1
 ARG INCLUDE_VLLM=1
 ARG INCLUDE_STRATA=1
+ARG INCLUDE_INKLING=0
 ARG INCLUDE_EDGE0=0
 ARG INCLUDE_HSDECIDE=0
 RUN set -e; \
@@ -659,11 +671,15 @@ RUN set -e; \
         test -x /opt/strata/terminal/engine/strata || { echo "verify: strata engine MISSING" >&2; exit 1; }; \
         main_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c 'from strata_control import engine_component as e; print(e.expand("component:strata-engine", {"backend": "cuda"}))') \
             || { echo "verify: strata component BROKEN" >&2; exit 1; }; \
-        ink_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c 'from strata_control import engine_component as e; print(e.expand("component:strata-inkling", {"backend": "cuda"}))') \
-            || { echo "verify: strata-inkling component BROKEN" >&2; exit 1; }; \
         test -x "$main_exe" || { echo "verify: strata component entrypoint MISSING" >&2; exit 1; }; \
-        test -x "$ink_exe" || { echo "verify: strata-inkling component entrypoint MISSING" >&2; exit 1; }; \
-        "$ink_exe" --version || { echo "verify: strata-inkling failed to start" >&2; exit 1; }; \
+        if [ "$INCLUDE_INKLING" = "1" ]; then \
+            ink_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c 'from strata_control import engine_component as e; print(e.expand("component:strata-inkling", {"backend": "cuda"}))') \
+                || { echo "verify: strata-inkling component BROKEN" >&2; exit 1; }; \
+            test -x "$ink_exe" || { echo "verify: strata-inkling component entrypoint MISSING" >&2; exit 1; }; \
+            "$ink_exe" --version || { echo "verify: strata-inkling failed to start" >&2; exit 1; }; \
+        else \
+            echo "verify: strata-inkling disabled (INCLUDE_INKLING=0)"; \
+        fi; \
         /opt/strata/terminal/.venv/bin/python -c "import numpy, jinja2, yaml, requests, tqdm, PIL" \
             || { echo "verify: strata venv BROKEN" >&2; exit 1; }; \
     fi; \

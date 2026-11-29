@@ -10,9 +10,12 @@ unless you ask for it:
 - audiocpp_server for TTS and ASR (opt-in) — `--audiocpp` / `--no-audiocpp`
 - vLLM for OpenAI-compatible high-throughput serving — `--no-vllm` (~4.7 GB)
 - SGLang (isolated venv, opt-in: vLLM covers the same models) — `--sglang` / `--no-sglang` (~9.5 GB)
-- Strata (Qwen3.8-Flash-Next and Inkling-2-Mini engines) — `--no-strata`
-  (~1 GB plus the Inkling engine). Both engines are built from the same Strata
-  release; Inkling is installed as the `strata-inkling` shape component.
+- Strata Qwen3.8-Flash-Next engine — `--no-strata` (~1 GB with the Python
+  server environment). Built from the latest Strata release.
+- Inkling-2-Mini engine (opt-in, ~555 MB component) — `--inkling` /
+  `--no-inkling`. Off by default after the dual-A2 EP2 build proved slower
+  than Qwen for long agent sessions; it uses the same Strata checkout and is
+  installed as the `strata-inkling` shape component only when requested.
 - Edge0 145B / 120B latent-MoE engine (`edge0-strata`, installed to
   `/opt/edge0`, separate from `/opt/strata`) — opt-in since 2026-11-16, `--edge0`
   / `--no-edge0` (~1 GB). Model packs are host mounts, not image content;
@@ -48,7 +51,7 @@ Switches are also available as `INCLUDE_*` env vars (`INCLUDE_SGLANG=1
 ./build-image.sh --cuda`) and, for manually-triggered CI runs, as
 workflow_dispatch checkboxes. Push/scheduled builds include the default set
 and leave every opt-in component out (SGLang, audio.cpp, llama-tts, SD,
-hs-decide, the vLLM add-ons, the rootless variant).
+Inkling, hs-decide, the vLLM add-ons, the rootless variant).
 
 At build time the baked-in config has the entries of disabled components
 commented out automatically (matched by what the entry's cmd invokes, not by

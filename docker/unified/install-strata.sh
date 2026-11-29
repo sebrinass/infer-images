@@ -14,9 +14,11 @@
 #        only - the first-setup here runs `--vision no`)
 #        STRATA_BUILD_SPLIT=1 also builds strata-split (2-4 cards; it never
 #        activates on a 2x A2 pair, so off by default: it only costs build time)
+#        STRATA_BUILD_INKLING=1 also builds Inkling-2-Mini's strata-inkling
+#        component (default 0: unused by the live config)
 #
-# Inkling-2-Mini's strata-inkling target is built with the main engine and staged
-# as its own component under components/shapes/inkling2/engine/.
+# Inkling-2-Mini's strata-inkling target can be built with the main engine and
+# staged as its own component under components/shapes/inkling2/engine/.
 set -e
 
 STRATA_REF="${1:-latest}"
@@ -24,11 +26,12 @@ STRATA_REPO="https://github.com/Niko1221/Strata.git"
 STRATA_ARCH="${CMAKE_CUDA_ARCHITECTURES:-86}"
 STRATA_VISION="${STRATA_BUILD_VISION:-0}"
 STRATA_SPLIT="${STRATA_BUILD_SPLIT:-0}"
+STRATA_BUILD_INKLING="${STRATA_BUILD_INKLING:-0}"
 SRC=/src/Strata
 VENV="${SRC}/terminal/.venv"
 
 # exported: the staging heredoc below runs as a child process and reads these
-export STRATA_ARCH STRATA_VISION STRATA_SPLIT
+export STRATA_ARCH STRATA_VISION STRATA_SPLIT STRATA_BUILD_INKLING
 
 # Never pin Strata: an empty or "latest" ref is resolved to the newest release
 # tag here, so even a direct call (or a build that forgets to pass a hash) picks
@@ -40,7 +43,7 @@ if [ -z "${STRATA_REF}" ] || [ "${STRATA_REF}" = "latest" ] || [ "${STRATA_REF}"
     echo "strata: resolved latest release -> ${STRATA_REF}"
 fi
 
-echo "=== Strata ${STRATA_REF} (arch ${STRATA_ARCH}, vision ${STRATA_VISION}, split ${STRATA_SPLIT}, inkling 1) ==="
+echo "=== Strata ${STRATA_REF} (arch ${STRATA_ARCH}, vision ${STRATA_VISION}, split ${STRATA_SPLIT}, inkling ${STRATA_BUILD_INKLING}) ==="
 
 # --- source (init-based fetch so a cached /src/Strata dir doesn't break clone) ---
 mkdir -p "$SRC"
@@ -95,14 +98,18 @@ done
 "$VENV/bin/cmake" -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
     "-DCMAKE_MAKE_PROGRAM=${NINJA_BIN}" \
     -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
-    -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_INKLING=ON \
+    -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_INKLING=${STRATA_BUILD_INKLING} \
     -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON \
     -DGGML_CCACHE=OFF \
     "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"
 # The build tree, not the configure line, decides whether strata_kq exists.
 . tools/packaging/engine_targets.sh
 targets=$(engine_targets "$VENV/bin/cmake" build)
-"$VENV/bin/cmake" --build build --target $targets strata-inkling -j "$(nproc)"
+read -r -a build_targets <<< "$targets"
+if [ "$STRATA_BUILD_INKLING" = "1" ]; then
+    build_targets+=(strata-inkling)
+fi
+"$VENV/bin/cmake" --build build --target "${build_targets[@]}" -j "$(nproc)"
 
 if [ "$STRATA_VISION" = "1" ]; then
     "$VENV/bin/cmake" -G Ninja -S terminal/tools/vision -B build-vision \
@@ -204,9 +211,9 @@ meta = {
 print(f"engine staged: {eng / 'strata'} (version {version}, archs {archs}, vision {vision}){split_note}")
 PYEOF
 
-# --- stage the main engine and Inkling as signed-feed-compatible component
-#     packages. The runtime resolves component:strata-engine and
-#     component:strata-inkling through STRATA_COMPONENTS_DIR. ---
+# --- stage the main engine and optional Inkling as signed-feed-compatible
+#     component packages. The runtime resolves component:strata-engine and,
+#     when built, component:strata-inkling through STRATA_COMPONENTS_DIR. ---
 cd "$SRC"
 version=$("$VENV/bin/python" -c 'import json; print(json.load(open("terminal/engine/BUILD.json"))["version"])')
 cudafull=$(nvcc --version | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)
@@ -223,7 +230,10 @@ build_id="infer-images-${STRATA_REF}-cuda${cudafull}"
 components=/install/strata/components
 stage_root=/tmp/strata-component-stage
 rm -rf "$components" "$stage_root"
-mkdir -p "$components/engine" "$components/shapes/inkling2/engine" "$stage_root"
+mkdir -p "$components/engine" "$stage_root"
+if [ "$STRATA_BUILD_INKLING" = "1" ]; then
+    mkdir -p "$components/shapes/inkling2/engine"
+fi
 
 package_component() {
     local name="$1" shape="$2" binary="$3" stage="$4"
@@ -255,18 +265,24 @@ package_component() {
     "$VENV/bin/python" "$SRC/tools/packaging/package_engine.py" "${package_args[@]}" --out "$5"
 }
 
-ink_bin=""
-if [ -f "$SRC/build/src/inkling2/strata-inkling" ]; then
-    ink_bin="$SRC/build/src/inkling2/strata-inkling"
-elif [ -f "$SRC/build/strata-inkling" ]; then
-    ink_bin="$SRC/build/strata-inkling"
-fi
-[ -n "$ink_bin" ] || { echo "ERROR: strata-inkling was not built" >&2; exit 1; }
-
 package_component strata "" "$SRC/build/strata" "$stage_root/main" "$components/engine"
-package_component strata-inkling inkling2 "$ink_bin" "$stage_root/inkling" "$components/shapes/inkling2/engine"
 
-for package_dir in "$components"/engine/*/ "$components"/shapes/inkling2/engine/*/; do
+if [ "$STRATA_BUILD_INKLING" = "1" ]; then
+    ink_bin=""
+    if [ -f "$SRC/build/src/inkling2/strata-inkling" ]; then
+        ink_bin="$SRC/build/src/inkling2/strata-inkling"
+    elif [ -f "$SRC/build/strata-inkling" ]; then
+        ink_bin="$SRC/build/strata-inkling"
+    fi
+    [ -n "$ink_bin" ] || { echo "ERROR: strata-inkling was not built" >&2; exit 1; }
+    package_component strata-inkling inkling2 "$ink_bin" "$stage_root/inkling" "$components/shapes/inkling2/engine"
+fi
+
+package_dirs=("$components"/engine/*/)
+if [ "$STRATA_BUILD_INKLING" = "1" ]; then
+    package_dirs+=("$components"/shapes/inkling2/engine/*/)
+fi
+for package_dir in "${package_dirs[@]}"; do
     [ -d "$package_dir" ] || continue
     "$VENV/bin/python" "$SRC/tools/packaging/package_engine.py" --verify "$package_dir"
     "$VENV/bin/python" "$SRC/tools/packaging/binary_deps.py" "$package_dir"

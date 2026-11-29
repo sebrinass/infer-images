@@ -36,6 +36,9 @@ INCLUDE_VLLM_GGUF="${INCLUDE_VLLM_GGUF:-0}"
 # for text/tools/images), and its ~9.5 GB venv crowded the docker disk.
 INCLUDE_SGLANG="${INCLUDE_SGLANG:-0}"
 INCLUDE_STRATA="${INCLUDE_STRATA:-1}"
+# Inkling is opt-in (default off): the dual-A2 EP2 build was slower than Qwen
+# for long agent sessions. Keep the component available behind --inkling.
+INCLUDE_INKLING="${INCLUDE_INKLING:-0}"
 # Edge0 (edge0-strata, the latent-MoE fork used by the 145B / 120B packs).
 # Opt-in (default off) as of 2026-11-16: the 120B pack measured ~14 tok/s on
 # 2x A2 and lost to Swift-Qwen3.8-27B on five of six quality benchmarks, so the
@@ -95,6 +98,12 @@ for arg in "$@"; do
         --no-strata)
             INCLUDE_STRATA=0
             ;;
+        --inkling)
+            INCLUDE_INKLING=1
+            ;;
+        --no-inkling)
+            INCLUDE_INKLING=0
+            ;;
         --no-edge0)
             INCLUDE_EDGE0=0
             ;;
@@ -108,14 +117,14 @@ for arg in "$@"; do
             INCLUDE_HSDECIDE=1
             ;;
         --help|-h)
-            echo "Usage: ./build-image.sh [--cuda] [--no-cache] [--no-llama] [--no-audiocpp] [--audiocpp] [--llamatts] [--no-llama-swap] [--no-vllm] [--sglang] [--no-sglang] [--no-strata] [--edge0] [--no-edge0] [--vllm-omni] [--vllm-gguf] [--sd] [--hsdecide] [--rootless]"
+            echo "Usage: ./build-image.sh [--cuda] [--no-cache] [--no-llama] [--no-audiocpp] [--audiocpp] [--llamatts] [--no-llama-swap] [--no-vllm] [--sglang] [--no-sglang] [--no-strata] [--inkling] [--no-inkling] [--edge0] [--no-edge0] [--vllm-omni] [--vllm-gguf] [--sd] [--hsdecide] [--rootless]"
             echo ""
             echo "Options:"
             echo "  --cuda      Build the unified CUDA image (default)"
             echo "  --no-cache  Force rebuild without using Docker cache"
             echo "  --help, -h  Show this help message"
             echo ""
-            echo "Component switches (default: llama.cpp + llama-swap + vLLM + Strata; SGLang, audio.cpp, llama-tts, SD and the vLLM add-ons are opt-in):"
+            echo "Component switches (default: llama.cpp + llama-swap + vLLM + Strata Qwen; SGLang, audio.cpp, llama-tts, SD, Inkling and the vLLM add-ons are opt-in):"
             echo "  --no-llama       Skip llama.cpp (CUDA+Vulkan build, slowest stage)"
             echo "  --no-audiocpp    Skip audio.cpp (TTS/ASR binaries + model_specs)"
             echo "  --audiocpp       Opt IN to audio.cpp"
@@ -124,7 +133,9 @@ for arg in "$@"; do
             echo "  --no-vllm        Skip vLLM + its venv (~4.7 GB)"
             echo "  --sglang         Opt IN to SGLang (~9.5 GB venv; off by default, vLLM covers the same models)"
             echo "  --no-sglang      Skip SGLang (already the default)"
-            echo "  --no-strata      Skip Strata engines + venv (Flash-Next and Inkling-2-Mini, ~1 GB plus Inkling)"
+            echo "  --no-strata      Skip Strata Qwen engine + venv (also disables Inkling)"
+            echo "  --inkling        Opt IN to Inkling-2-Mini (~555 MB component; requires Strata)"
+            echo "  --no-inkling     Skip Inkling-2-Mini (already the default)"
             echo "  --edge0          Opt IN to the Edge0 145B/120B engine (~1 GB; off by default)"
             echo "  --no-edge0       Skip the Edge0 engine + venv (~1 GB; already the default)"
             echo "  --vllm-omni      Opt IN to vLLM-Omni (version auto-aligned to the vLLM line)"
@@ -157,6 +168,11 @@ if [[ "$INCLUDE_VLLM" != "1" ]]; then
     fi
     INCLUDE_VLLM_OMNI=0
     INCLUDE_VLLM_GGUF=0
+fi
+
+if [[ "$INCLUDE_STRATA" != "1" && "$INCLUDE_INKLING" == "1" ]]; then
+    echo "NOTE: --no-strata removes the Strata venv entirely; forcing Inkling off."
+    INCLUDE_INKLING=0
 fi
 
 # Git repository URLs
@@ -443,7 +459,8 @@ for pair in "llama.cpp:${INCLUDE_LLAMA}" \
             "vLLM-Omni:${INCLUDE_VLLM_OMNI}" \
             "vLLM-GGUF-plugin:${INCLUDE_VLLM_GGUF}" \
             "SGLang:${INCLUDE_SGLANG}" \
-            "Strata (Flash-Next + Inkling-2-Mini):${INCLUDE_STRATA}" \
+            "Strata Qwen:${INCLUDE_STRATA}" \
+            "Inkling-2-Mini:${INCLUDE_INKLING}" \
             "Edge0:${INCLUDE_EDGE0}" \
             "stable-diffusion.cpp:${INCLUDE_SD}" \
             "hs-decide:${INCLUDE_HSDECIDE}"; do
@@ -475,6 +492,7 @@ BUILD_ARGS=(
     --build-arg "INCLUDE_VLLM_GGUF=${INCLUDE_VLLM_GGUF}"
     --build-arg "INCLUDE_SGLANG=${INCLUDE_SGLANG}"
     --build-arg "INCLUDE_STRATA=${INCLUDE_STRATA}"
+    --build-arg "INCLUDE_INKLING=${INCLUDE_INKLING}"
     --build-arg "INCLUDE_EDGE0=${INCLUDE_EDGE0}"
     --build-arg "INCLUDE_SD=${INCLUDE_SD}"
     --build-arg "INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}"
@@ -563,7 +581,7 @@ echo "Running static verification (no GPU required)..."
 # below can be skipped for components that were not built.
 if ! docker run --rm --entrypoint bash \
     -e INCLUDE_VLLM="$INCLUDE_VLLM" -e INCLUDE_VLLM_OMNI="$INCLUDE_VLLM_OMNI" -e INCLUDE_VLLM_GGUF="$INCLUDE_VLLM_GGUF" \
-    -e INCLUDE_SGLANG="$INCLUDE_SGLANG" -e INCLUDE_STRATA="$INCLUDE_STRATA" \
+    -e INCLUDE_SGLANG="$INCLUDE_SGLANG" -e INCLUDE_STRATA="$INCLUDE_STRATA" -e INCLUDE_INKLING="$INCLUDE_INKLING" \
     -e INCLUDE_EDGE0="$INCLUDE_EDGE0" \
     "${DOCKER_IMAGE_TAG}" -c '
     set -e
@@ -629,9 +647,14 @@ if ! docker run --rm --entrypoint bash \
     if [ "$INCLUDE_STRATA" = "1" ]; then
         test -x /opt/strata/terminal/engine/strata && echo "strata engine present: $(/opt/strata/terminal/engine/strata --version 2>/dev/null | head -1 || echo ok)"
         main_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-engine\", {\"backend\": \"cuda\"}))")
-        ink_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-inkling\", {\"backend\": \"cuda\"}))")
-        test -x "$main_exe" && test -x "$ink_exe"
-        "$ink_exe" --version
+        test -x "$main_exe"
+        if [ "$INCLUDE_INKLING" = "1" ]; then
+            ink_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-inkling\", {\"backend\": \"cuda\"}))")
+            test -x "$ink_exe"
+            "$ink_exe" --version
+        else
+            echo "strata-inkling: disabled (INCLUDE_INKLING=0)"
+        fi
         /opt/strata/terminal/.venv/bin/python -c "import numpy, jinja2, yaml, requests, tqdm, PIL" && echo "strata venv ok"
     else
         echo "strata: disabled (INCLUDE_STRATA=0)"
