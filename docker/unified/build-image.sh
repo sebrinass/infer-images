@@ -358,6 +358,7 @@ fi
 # cron) picks up the current engine without anyone remembering to bump a pin.
 STRATA_REPO="https://github.com/Niko1221/Strata.git"
 STRATA_REF="${STRATA_REF:-latest}"
+STRATA_RELEASE_TAG=""
 if [[ "$INCLUDE_STRATA" != "1" ]]; then
     echo "strata: skipped (INCLUDE_STRATA=0)"
     STRATA_HASH="disabled"
@@ -386,6 +387,13 @@ else
     fi
     STRATA_HASH=$(resolve_ref "${STRATA_REPO}" "${STRATA_REF}") || exit 1
     echo "strata: ${STRATA_REF} -> ${STRATA_HASH}"
+    # The q4_lite engine package is a release asset, fetched by tag - the hash has
+    # none. Keep the tag when we resolved one ("latest" ends up here as v0.2.27);
+    # a caller that pinned a commit leaves it empty and install-strata.sh stops
+    # with the two ways out rather than fetching a package for the wrong engine.
+    case "${STRATA_REF}" in
+        v[0-9]*) STRATA_RELEASE_TAG="${STRATA_REF}" ;;
+    esac
 fi
 
 # Resolve the Edge0 ref. Default: HEAD of the repository (the project ships
@@ -501,6 +509,7 @@ BUILD_ARGS=(
     --build-arg "VLLM_OMNI_VERSION=${VLLM_OMNI_VERSION}"
     --build-arg "SGLANG_VERSION=${SGLANG_VERSION}"
     --build-arg "STRATA_COMMIT_HASH=${STRATA_HASH}"
+    --build-arg "STRATA_RELEASE_TAG=${STRATA_RELEASE_TAG}"
     --build-arg "EDGE0_COMMIT_HASH=${EDGE0_HASH}"
     --build-arg "INCLUDE_LLAMA=${INCLUDE_LLAMA}"
     --build-arg "INCLUDE_AUDIOCPP=${INCLUDE_AUDIOCPP}"

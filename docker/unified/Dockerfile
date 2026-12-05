@@ -292,6 +292,11 @@ FROM builder-base AS strata-build
 # and passes the commit hash here. "latest" only covers a direct `docker build`,
 # where install-strata.sh resolves it to the current release itself.
 ARG STRATA_COMMIT_HASH=latest
+# The release tag STRATA_COMMIT_HASH was resolved from, when build-image.sh knew
+# it ("" for a raw commit): the q4_lite package is a release asset, so staging it
+# needs the tag, not the hash. Empty only for a direct `docker build` or a caller
+# that pinned a commit - install-strata.sh then stops if it has to stage q4_lite.
+ARG STRATA_RELEASE_TAG=""
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_INKLING=0
 ARG INCLUDE_Q4LITE=1
@@ -306,7 +311,7 @@ RUN if [ "$INCLUDE_STRATA" = "1" ]; then \
             && rm -rf /var/lib/apt/lists/* \
             && STRATA_BUILD_VISION="${STRATA_BUILD_VISION}" STRATA_BUILD_SPLIT="${STRATA_BUILD_SPLIT}" \
                STRATA_BUILD_INKLING="${INCLUDE_INKLING}" STRATA_BUILD_Q4LITE="${INCLUDE_Q4LITE}" \
-               bash /build/install-strata.sh "${STRATA_COMMIT_HASH}"; \
+               bash /build/install-strata.sh "${STRATA_COMMIT_HASH}" "${STRATA_RELEASE_TAG}"; \
     else \
         echo "INCLUDE_STRATA=0 -> skipping Strata build"; \
         mkdir -p /install/strata/terminal/.venv/bin; \

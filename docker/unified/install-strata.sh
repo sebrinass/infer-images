@@ -28,6 +28,11 @@
 set -e
 
 STRATA_REF="${1:-latest}"
+# The release tag STRATA_REF was resolved from, when the caller knew it. build-image.sh
+# resolves "latest" once (with a token: anonymous api.github.com calls from shared runner
+# IPs get 403) and passes the tag here; this script is otherwise called with a commit hash,
+# which has no release assets to fetch the q4_lite package from.
+STRATA_RELEASE_TAG="${2:-}"
 STRATA_REPO="https://github.com/Niko1221/Strata.git"
 STRATA_ARCH="${CMAKE_CUDA_ARCHITECTURES:-86}"
 STRATA_VISION="${STRATA_BUILD_VISION:-0}"
@@ -303,20 +308,24 @@ fi
 #     no second geometry compile, no pin, and the package carries sm_86 machine
 #     code (tools/packaging/build_cuda_linux.sh: cuda13 = 75;86;89;120).
 #     Where the runtime looks: components/shapes/<shape>/engine/<folder>/ - beside
-#     components/engine/, never inside it (shape_engine.py refuses a copy there),
-#     and the model's run config names it as "exe": "component:strata-q4-lite".
+#     components/engine/, never inside it (shape_engine.py refuses a copy there).
+#     The run config's "exe": "component:strata-q4-lite" resolves to the package's
+#     `strata` (the qwen4exp engine at this geometry: it runs the converted GGUF);
+#     "component:strata-q4-lite/strata-q4-lite" is the .strata host.
 if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
-    q4_tag="$STRATA_REF"
-    case "$q4_tag" in
-        v[0-9]*) ;;
-        *)
-            # a commit/branch ref has no release assets: resolve the feed's tag
-            q4_tag=$(curl -fsSL https://api.github.com/repos/Niko1221/Strata/releases/latest \
-                | "$VENV/bin/python" -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])') \
-                || { echo "ERROR: STRATA_BUILD_Q4LITE=1 needs a release tag (got ${STRATA_REF})" >&2; exit 1; }
-            echo "q4_lite: ${STRATA_REF} is not a release tag, using the feed of ${q4_tag}"
-            ;;
-    esac
+    q4_tag="$STRATA_RELEASE_TAG"
+    if [ -z "$q4_tag" ]; then
+        case "$STRATA_REF" in
+            v[0-9]*) q4_tag="$STRATA_REF" ;;
+        esac
+    fi
+    [ -n "$q4_tag" ] || {
+        echo "ERROR: STRATA_BUILD_Q4LITE=1 needs the release tag the engine came from." >&2
+        echo "       ref '${STRATA_REF}', release tag '${STRATA_RELEASE_TAG}' - a commit has no" >&2
+        echo "       release assets. Run build-image.sh (it resolves the tag and passes it), or" >&2
+        echo "       set INCLUDE_Q4LITE=0 to build without Qwen4-35B-A3B." >&2
+        exit 1
+    }
     q4_flavor="cuda${cudamajor}"
     q4_out=/tmp/strata-fetch
     rm -rf "$q4_out"
