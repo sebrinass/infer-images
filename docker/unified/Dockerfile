@@ -12,6 +12,7 @@
 #   SGLang (isolated venv)                  -> INCLUDE_SGLANG
 #   Strata Qwen3.8-Flash-Next engine -> INCLUDE_STRATA
 #   Strata Inkling-2-Mini engine     -> INCLUDE_INKLING (opt-in)
+#   Strata Qwen4-35B-A3B (q4_lite)   -> INCLUDE_Q4LITE (default 1)
 #   Edge0 (latent-MoE engine, 145B/120B)     -> INCLUDE_EDGE0
 #   stable-diffusion.cpp (opt-in, OFF)      -> INCLUDE_SD
 #   Hindsight hs-decide-1-flash (opt-in,OFF)-> INCLUDE_HSDECIDE
@@ -68,6 +69,12 @@ ARG INCLUDE_STRATA=1
 # Inkling is opt-in (default 0): the dual-A2 EP2 build was slower than Qwen for
 # long agent sessions. INCLUDE_STRATA=0 always wins and removes the venv too.
 ARG INCLUDE_INKLING=0
+# Qwen4-35B-A3B runs on the q4_lite geometry, a SECOND program beside the engine
+# that engine/CMakeLists.txt does not build. Strata publishes that pair as a
+# signed package, so the build fetches it instead of compiling a second geometry
+# (~20 min of CUDA). The switch stays for an offline runner or a release whose
+# feed carries no q4_lite package for this CUDA major.
+ARG INCLUDE_Q4LITE=1
 # Edge0 (edge0-strata engine + Python server) is opt-in (default 0) as of
 # 2026-11-16: the 120B pack ran ~14 tok/s on 2x A2 and lost to the 27B model on
 # quality, so the engine is out of the default image. --edge0 brings it back.
@@ -287,6 +294,7 @@ FROM builder-base AS strata-build
 ARG STRATA_COMMIT_HASH=latest
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_INKLING=0
+ARG INCLUDE_Q4LITE=1
 ARG STRATA_BUILD_VISION=1
 ARG STRATA_BUILD_SPLIT=0
 COPY install-strata.sh /build/
@@ -297,7 +305,8 @@ RUN if [ "$INCLUDE_STRATA" = "1" ]; then \
             python3.12-venv unzip \
             && rm -rf /var/lib/apt/lists/* \
             && STRATA_BUILD_VISION="${STRATA_BUILD_VISION}" STRATA_BUILD_SPLIT="${STRATA_BUILD_SPLIT}" \
-               STRATA_BUILD_INKLING="${INCLUDE_INKLING}" bash /build/install-strata.sh "${STRATA_COMMIT_HASH}"; \
+               STRATA_BUILD_INKLING="${INCLUDE_INKLING}" STRATA_BUILD_Q4LITE="${INCLUDE_Q4LITE}" \
+               bash /build/install-strata.sh "${STRATA_COMMIT_HASH}"; \
     else \
         echo "INCLUDE_STRATA=0 -> skipping Strata build"; \
         mkdir -p /install/strata/terminal/.venv/bin; \
@@ -387,6 +396,7 @@ ARG INCLUDE_VLLM_GGUF=0
 ARG INCLUDE_SGLANG=0
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_INKLING=0
+ARG INCLUDE_Q4LITE=1
 ARG INCLUDE_EDGE0=0
 ARG INCLUDE_SD=0
 ARG INCLUDE_HSDECIDE=0
@@ -400,6 +410,7 @@ ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     INCLUDE_SGLANG=${INCLUDE_SGLANG} \
     INCLUDE_STRATA=${INCLUDE_STRATA} \
     INCLUDE_INKLING=${INCLUDE_INKLING} \
+    INCLUDE_Q4LITE=${INCLUDE_Q4LITE} \
     INCLUDE_EDGE0=${INCLUDE_EDGE0} \
     INCLUDE_SD=${INCLUDE_SD} \
     INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}

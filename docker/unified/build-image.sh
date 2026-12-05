@@ -39,6 +39,11 @@ INCLUDE_STRATA="${INCLUDE_STRATA:-1}"
 # Inkling is opt-in (default off): the dual-A2 EP2 build was slower than Qwen
 # for long agent sessions. Keep the component available behind --inkling.
 INCLUDE_INKLING="${INCLUDE_INKLING:-0}"
+# Qwen4-35B-A3B's q4_lite shape engine. On by default: it is the model that
+# replaces the 27B, and the component comes from the signed release package the
+# Strata build already resolves (no second geometry compile). --no-q4lite for an
+# offline runner or a release whose feed has no q4_lite package for the CUDA major.
+INCLUDE_Q4LITE="${INCLUDE_Q4LITE:-1}"
 # Edge0 (edge0-strata, the latent-MoE fork used by the 145B / 120B packs).
 # Opt-in (default off) as of 2026-11-16: the 120B pack measured ~14 tok/s on
 # 2x A2 and lost to Swift-Qwen3.8-27B on five of six quality benchmarks, so the
@@ -104,6 +109,12 @@ for arg in "$@"; do
         --no-inkling)
             INCLUDE_INKLING=0
             ;;
+        --q4lite)
+            INCLUDE_Q4LITE=1
+            ;;
+        --no-q4lite)
+            INCLUDE_Q4LITE=0
+            ;;
         --no-edge0)
             INCLUDE_EDGE0=0
             ;;
@@ -136,6 +147,8 @@ for arg in "$@"; do
             echo "  --no-strata      Skip Strata Qwen engine + venv (also disables Inkling)"
             echo "  --inkling        Opt IN to Inkling-2-Mini (~555 MB component; requires Strata)"
             echo "  --no-inkling     Skip Inkling-2-Mini (already the default)"
+            echo "  --q4lite         Include Qwen4-35B-A3B's q4_lite engine (already the default)"
+            echo "  --no-q4lite      Skip Qwen4-35B-A3B's q4_lite engine (requires Strata)"
             echo "  --edge0          Opt IN to the Edge0 145B/120B engine (~1 GB; off by default)"
             echo "  --no-edge0       Skip the Edge0 engine + venv (~1 GB; already the default)"
             echo "  --vllm-omni      Opt IN to vLLM-Omni (version auto-aligned to the vLLM line)"
@@ -173,6 +186,11 @@ fi
 if [[ "$INCLUDE_STRATA" != "1" && "$INCLUDE_INKLING" == "1" ]]; then
     echo "NOTE: --no-strata removes the Strata venv entirely; forcing Inkling off."
     INCLUDE_INKLING=0
+fi
+
+if [[ "$INCLUDE_STRATA" != "1" && "$INCLUDE_Q4LITE" == "1" ]]; then
+    echo "NOTE: --no-strata removes the Strata venv entirely; forcing q4_lite off."
+    INCLUDE_Q4LITE=0
 fi
 
 # Git repository URLs
@@ -461,6 +479,7 @@ for pair in "llama.cpp:${INCLUDE_LLAMA}" \
             "SGLang:${INCLUDE_SGLANG}" \
             "Strata Qwen:${INCLUDE_STRATA}" \
             "Inkling-2-Mini:${INCLUDE_INKLING}" \
+            "Qwen4-35B-A3B:${INCLUDE_Q4LITE}" \
             "Edge0:${INCLUDE_EDGE0}" \
             "stable-diffusion.cpp:${INCLUDE_SD}" \
             "hs-decide:${INCLUDE_HSDECIDE}"; do
@@ -493,6 +512,7 @@ BUILD_ARGS=(
     --build-arg "INCLUDE_SGLANG=${INCLUDE_SGLANG}"
     --build-arg "INCLUDE_STRATA=${INCLUDE_STRATA}"
     --build-arg "INCLUDE_INKLING=${INCLUDE_INKLING}"
+    --build-arg "INCLUDE_Q4LITE=${INCLUDE_Q4LITE}"
     --build-arg "INCLUDE_EDGE0=${INCLUDE_EDGE0}"
     --build-arg "INCLUDE_SD=${INCLUDE_SD}"
     --build-arg "INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}"
@@ -582,6 +602,7 @@ echo "Running static verification (no GPU required)..."
 if ! docker run --rm --entrypoint bash \
     -e INCLUDE_VLLM="$INCLUDE_VLLM" -e INCLUDE_VLLM_OMNI="$INCLUDE_VLLM_OMNI" -e INCLUDE_VLLM_GGUF="$INCLUDE_VLLM_GGUF" \
     -e INCLUDE_SGLANG="$INCLUDE_SGLANG" -e INCLUDE_STRATA="$INCLUDE_STRATA" -e INCLUDE_INKLING="$INCLUDE_INKLING" \
+    -e INCLUDE_Q4LITE="$INCLUDE_Q4LITE" \
     -e INCLUDE_EDGE0="$INCLUDE_EDGE0" \
     "${DOCKER_IMAGE_TAG}" -c '
     set -e
@@ -654,6 +675,16 @@ if ! docker run --rm --entrypoint bash \
             "$ink_exe" --version
         else
             echo "strata-inkling: disabled (INCLUDE_INKLING=0)"
+        fi
+        if [ "$INCLUDE_Q4LITE" = "1" ]; then
+            q4_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-q4-lite\", {\"backend\": \"cuda\"}))")
+            test -x "$q4_exe"
+            # the package carries `strata` (the qwen4exp engine at the q4_lite
+            # geometry: the Unsloth GGUF builds) and `strata-q4-lite` (.strata).
+            echo "strata-q4-lite: $q4_exe"
+            echo "  programs: $(ls -1 "$(dirname "$q4_exe")" | grep -E '^strata' | tr '\n' ' ')"
+        else
+            echo "strata-q4-lite: disabled (INCLUDE_Q4LITE=0)"
         fi
         /opt/strata/terminal/.venv/bin/python -c "import numpy, jinja2, yaml, requests, tqdm, PIL" && echo "strata venv ok"
     else

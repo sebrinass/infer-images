@@ -16,9 +16,15 @@
 #        activates on a 2x A2 pair, so off by default: it only costs build time)
 #        STRATA_BUILD_INKLING=1 also builds Inkling-2-Mini's strata-inkling
 #        component (default 0: unused by the live config)
+#        STRATA_BUILD_Q4LITE=1 also stages Qwen4-35B-A3B's q4_lite shape engine
+#        (default 1: fetched as the signed package the release ships, not built)
 #
 # Inkling-2-Mini's strata-inkling target can be built with the main engine and
 # staged as its own component under components/shapes/inkling2/engine/.
+#
+# Qwen4-35B-A3B is different: the q4_lite geometry is a SECOND program beside the
+# engine (engine/src/q4lite, its own CMake project) that engine/CMakeLists.txt
+# never builds, so it is fetched from the same release instead of compiled twice.
 set -e
 
 STRATA_REF="${1:-latest}"
@@ -27,11 +33,12 @@ STRATA_ARCH="${CMAKE_CUDA_ARCHITECTURES:-86}"
 STRATA_VISION="${STRATA_BUILD_VISION:-0}"
 STRATA_SPLIT="${STRATA_BUILD_SPLIT:-0}"
 STRATA_BUILD_INKLING="${STRATA_BUILD_INKLING:-0}"
+STRATA_BUILD_Q4LITE="${STRATA_BUILD_Q4LITE:-1}"
 SRC=/src/Strata
 VENV="${SRC}/terminal/.venv"
 
 # exported: the staging heredoc below runs as a child process and reads these
-export STRATA_ARCH STRATA_VISION STRATA_SPLIT STRATA_BUILD_INKLING
+export STRATA_ARCH STRATA_VISION STRATA_SPLIT STRATA_BUILD_INKLING STRATA_BUILD_Q4LITE
 
 # Never pin Strata: an empty or "latest" ref is resolved to the newest release
 # tag here, so even a direct call (or a build that forgets to pass a hash) picks
@@ -43,7 +50,7 @@ if [ -z "${STRATA_REF}" ] || [ "${STRATA_REF}" = "latest" ] || [ "${STRATA_REF}"
     echo "strata: resolved latest release -> ${STRATA_REF}"
 fi
 
-echo "=== Strata ${STRATA_REF} (arch ${STRATA_ARCH}, vision ${STRATA_VISION}, split ${STRATA_SPLIT}, inkling ${STRATA_BUILD_INKLING}) ==="
+echo "=== Strata ${STRATA_REF} (arch ${STRATA_ARCH}, vision ${STRATA_VISION}, split ${STRATA_SPLIT}, inkling ${STRATA_BUILD_INKLING}, q4lite ${STRATA_BUILD_Q4LITE}) ==="
 
 # --- source (init-based fetch so a cached /src/Strata dir doesn't break clone) ---
 mkdir -p "$SRC"
@@ -95,12 +102,21 @@ done
 #     global RULE_LAUNCH_COMPILE - nvcc's fatbinary step then fails ("Could not
 #     open input file 'device.ptx'"). setup.py turns it off for its own builds;
 #     this one has to say it too.
+#
+#     RUNPATH: newer engines link cublas/cudart, and package_engine.py's elf_check
+#     refuses a package whose binary points into the build machine's CUDA dir (the
+#     2026-12-04 scheduled build died exactly there: "refusing to package ...
+#     strata: /usr/local/cuda-13.3/targets/x86_64-linux/lib"). A shape package is
+#     built with these same three flags (tools/packaging/build_cuda_linux.sh):
+#     $ORIGIN, so the libs collect_libs.py copies beside the program are found.
 "$VENV/bin/cmake" -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
     "-DCMAKE_MAKE_PROGRAM=${NINJA_BIN}" \
     -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
     -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_INKLING=${STRATA_BUILD_INKLING} \
     -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON \
     -DGGML_CCACHE=OFF \
+    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_SKIP_BUILD_RPATH=OFF \
+    '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
     "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"
 # The build tree, not the configure line, decides whether strata_kq exists.
 . tools/packaging/engine_targets.sh
@@ -125,6 +141,8 @@ if [ "$STRATA_SPLIT" = "1" ]; then
         -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON \
         -DSTRATA_BUILD_TESTS=OFF -DSTRATA_BUILD_SPLIT=ON -DSTRATA_PORTABLE=ON \
         -DGGML_CCACHE=OFF \
+        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_SKIP_BUILD_RPATH=OFF \
+        '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
         "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"
     "$VENV/bin/cmake" --build build-split --target strata-split -j "$(nproc)"
 fi
@@ -278,9 +296,50 @@ if [ "$STRATA_BUILD_INKLING" = "1" ]; then
     package_component strata-inkling inkling2 "$ink_bin" "$stage_root/inkling" "$components/shapes/inkling2/engine"
 fi
 
+# --- Qwen4-35B-A3B: the q4_lite geometry is a second program beside the engine
+#     (`strata` built for q4_lite + `strata-q4-lite`, engine/src/q4lite - its own
+#     CMake project the main one never builds). Strata ships that pair as a signed
+#     package in every release, so fetch it from the tag the engine came from:
+#     no second geometry compile, no pin, and the package carries sm_86 machine
+#     code (tools/packaging/build_cuda_linux.sh: cuda13 = 75;86;89;120).
+#     Where the runtime looks: components/shapes/<shape>/engine/<folder>/ - beside
+#     components/engine/, never inside it (shape_engine.py refuses a copy there),
+#     and the model's run config names it as "exe": "component:strata-q4-lite".
+if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
+    q4_tag="$STRATA_REF"
+    case "$q4_tag" in
+        v[0-9]*) ;;
+        *)
+            # a commit/branch ref has no release assets: resolve the feed's tag
+            q4_tag=$(curl -fsSL https://api.github.com/repos/Niko1221/Strata/releases/latest \
+                | "$VENV/bin/python" -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])') \
+                || { echo "ERROR: STRATA_BUILD_Q4LITE=1 needs a release tag (got ${STRATA_REF})" >&2; exit 1; }
+            echo "q4_lite: ${STRATA_REF} is not a release tag, using the feed of ${q4_tag}"
+            ;;
+    esac
+    q4_flavor="cuda${cudamajor}"
+    q4_out=/tmp/strata-fetch
+    rm -rf "$q4_out"
+    "$VENV/bin/python" "$SRC/tools/docker/fetch-engines.py" \
+        --release-tag "$q4_tag" --flavors "$q4_flavor" --out "$q4_out"
+    q4_shape="$q4_out/shapes/q4_lite"
+    [ -d "$q4_shape" ] || {
+        echo "ERROR: the ${q4_tag} feed carries no q4_lite package for ${q4_flavor}" >&2
+        echo "       (set INCLUDE_Q4LITE=0 to build without Qwen4-35B-A3B)" >&2
+        exit 1
+    }
+    mkdir -p "$components/shapes/q4_lite/engine"
+    cp -a "$q4_shape"/. "$components/shapes/q4_lite/engine/"
+    rm -rf "$q4_out"
+    echo "q4_lite staged: $(ls -1 "$components"/shapes/q4_lite/engine/)"
+fi
+
 package_dirs=("$components"/engine/*/)
 if [ "$STRATA_BUILD_INKLING" = "1" ]; then
     package_dirs+=("$components"/shapes/inkling2/engine/*/)
+fi
+if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
+    package_dirs+=("$components"/shapes/q4_lite/engine/*/)
 fi
 for package_dir in "${package_dirs[@]}"; do
     [ -d "$package_dir" ] || continue
