@@ -688,10 +688,11 @@ if ! docker run --rm --entrypoint bash \
         if [ "$INCLUDE_Q4LITE" = "1" ]; then
             q4_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-q4-lite\", {\"backend\": \"cuda\"}))")
             test -x "$q4_exe"
-            # the package carries `strata` (the qwen4exp engine at the q4_lite
-            # geometry: the Unsloth GGUF builds) and `strata-q4-lite` (.strata).
+            # every line of this block lives inside the docker-run bash string,
+            # so none of it may carry a single quote: that would end the string
+            # early and the whole verification script then fails to parse.
             echo "strata-q4-lite: $q4_exe"
-            echo "  programs: $(ls -1 "$(dirname "$q4_exe")" | grep -E '^strata' | tr '\n' ' ')"
+            ls -1 "$(dirname "$q4_exe")"
         else
             echo "strata-q4-lite: disabled (INCLUDE_Q4LITE=0)"
         fi
