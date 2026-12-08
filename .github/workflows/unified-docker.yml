@@ -219,10 +219,12 @@ jobs:
           LLAMA_REF: ${{ inputs.llama_cpp_ref || 'master' }}
           AUDIOCPP_REF: ${{ inputs.audiocpp_ref || 'main' }}
           LS_VERSION: ${{ inputs.llama_swap_version || 'main' }}
-          # Channel: 'nightly' -> Strata main HEAD + the vLLM nightly wheels,
-          # pushed as :nightly. 'stable' -> the upstream releases, pushed as
-          # :latest. On push/schedule the inputs are empty, so the default
-          # channel (nightly) applies. strata_ref pins Strata explicitly.
+          # Channel: 'nightly' -> Strata main HEAD + the vLLM nightly wheels.
+          # 'stable' -> the upstream releases. Both push the same :latest tag:
+          # the channel decides what goes INTO the image, not the tag name, so
+          # the one consumer (the Llama-Swap container) never has to be touched.
+          # On push/schedule the inputs are empty, so the default channel
+          # (nightly) applies. strata_ref pins Strata explicitly.
           STRATA_REF: ${{ inputs.strata_ref || (inputs.channel == 'stable' && 'latest' || 'main') }}
           VLLM_NIGHTLY: ${{ inputs.channel == 'stable' && '0' || '1' }}
           EDGE0_REF: ${{ inputs.edge0_ref || 'latest' }}
@@ -273,7 +275,10 @@ jobs:
           INCLUDE_AUDIOCPP: ${{ inputs.include_audiocpp == true && '1' || '0' }}
           INCLUDE_LLAMATTS: ${{ inputs.include_llamatts == true && '1' || '0' }}
           BUILD_ROOTLESS: ${{ inputs.build_rootless == true && '1' || '0' }}
-          DOCKER_IMAGE_TAG: ghcr.io/${{ github.repository }}:${{ inputs.channel == 'stable' && 'latest' || 'nightly' }}
+          # One rolling tag for the only consumer (the Llama-Swap container
+          # tracks :latest). The channel changes what goes INTO the image, not
+          # the tag name, so the container never has to be touched.
+          DOCKER_IMAGE_TAG: ghcr.io/${{ github.repository }}:latest
           BUILDX_BUILDER: ${{ env.ACT == 'true' && 'llama-swap-builder' || '' }}
         run: |
           chmod +x docker/unified/build-image.sh
@@ -284,7 +289,7 @@ jobs:
         env:
           BUILD_ROOTLESS: ${{ inputs.build_rootless == true && '1' || '0' }}
         run: |
-          BASE_TAG="ghcr.io/${{ github.repository }}:${{ inputs.channel == 'stable' && 'latest' || 'nightly' }}"
+          BASE_TAG="ghcr.io/${{ github.repository }}:latest"
           DATE_TAG=$(date -u +%Y-%m-%d)
 
           docker push "${BASE_TAG}"
