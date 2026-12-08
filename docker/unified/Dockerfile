@@ -195,6 +195,10 @@ ENV CUDA_HOME="/usr/local/cuda"
 # layer whenever the version changes, avoiding stale registry-cache hits.
 ARG VLLM_VERSION=latest
 ARG VLLM_OMNI_VERSION=latest
+# VLLM_NIGHTLY=1 installs vLLM from wheels.vllm.ai/nightly (wheels built from
+# vLLM's main branch; those are never published on PyPI). The default variant
+# of that index is the CUDA 13.2 build, so the torch index moves to cu132.
+ARG VLLM_NIGHTLY=0
 
 # Install vLLM (+ optional vLLM-Omni / vLLM-GGUF-plugin) with the CUDA PyTorch wheel.
 #
@@ -231,9 +235,21 @@ RUN if [ "$INCLUDE_VLLM" = "1" ]; then \
         if [ "$INCLUDE_VLLM_GGUF" = "1" ]; then \
             set -- "$@" vllm-gguf-plugin; \
         fi; \
-        uv pip install "$@" \
-            --extra-index-url https://download.pytorch.org/whl/cu126 \
-            --index-strategy unsafe-best-match; \
+        if [ "$VLLM_NIGHTLY" = "1" ]; then \
+            echo "installing vLLM ${VLLM_VERSION} from the nightly index (cu132)"; \
+            uv pip install "$@" \
+                --extra-index-url https://wheels.vllm.ai/nightly \
+                --extra-index-url https://download.pytorch.org/whl/cu132 \
+                --index-strategy unsafe-best-match \
+            || { echo "WARN: the vLLM nightly install failed - falling back to the stable PyPI wheel"; \
+                 uv pip install "$@" \
+                    --extra-index-url https://download.pytorch.org/whl/cu126 \
+                    --index-strategy unsafe-best-match; }; \
+        else \
+            uv pip install "$@" \
+                --extra-index-url https://download.pytorch.org/whl/cu126 \
+                --index-strategy unsafe-best-match; \
+        fi; \
     else \
         echo "INCLUDE_VLLM=0 -> skipping vLLM install (empty venv placeholder)"; \
     fi

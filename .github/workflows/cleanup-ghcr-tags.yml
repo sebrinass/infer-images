@@ -1,14 +1,15 @@
 name: Cleanup GHCR image tags
 
-# The build workflow pushes four tags per run: the rolling tag
-# (latest), a dated snapshot (latest-YYYY-MM-DD) and the same two
-# for the rootless variant. The dated tags pin old manifests in the registry
-# forever, so without this job every build adds another copy that is never
-# released. This job deletes the older ones and keeps the most recent few for
-# rollback.
+# The build workflow pushes four tags per run: the rolling tag of the channel
+# it built (latest for the stable channel, nightly for the nightly channel), a
+# dated snapshot of it (latest-YYYY-MM-DD / nightly-YYYY-MM-DD) and the same
+# two for the rootless variant. The dated tags pin old manifests in the
+# registry forever, so without this job every build adds another copy that is
+# never released. This job deletes the older ones and keeps the most recent
+# few for rollback.
 #
 # Safety rules:
-#   - a manifest that carries the rolling tag is never deleted
+#   - a manifest that carries a rolling tag (latest / nightly) is never deleted
 #   - the newest KEEP dated manifests are kept (rollback window)
 #   - only manifests whose every tag matches the image's own tag names are
 #     touched; anything unexpected is skipped
@@ -70,7 +71,7 @@ jobs:
           import json, re, sys
 
           keep_n = int(sys.argv[1])
-          ours = re.compile(r"^latest(-rootless)?(-\d{4}-\d{2}-\d{2})?$")
+          ours = re.compile(r"^(latest|nightly)(-rootless)?(-\d{4}-\d{2}-\d{2})?$")
 
           def walk(node):
               """Every dict that looks like a version entry, at any depth."""
@@ -108,7 +109,8 @@ jobs:
           if versions:
               print(f"# sample: {versions[0]['name']} {versions[0]['tags']}", file=sys.stderr)
 
-          rolling = {v["name"] for v in versions if "latest" in v["tags"]}
+          rolling = {v["name"] for v in versions
+                     if "latest" in v["tags"] or "nightly" in v["tags"]}
           kept = set()
           for v in versions:
               if len(kept) >= keep_n:

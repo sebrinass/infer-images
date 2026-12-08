@@ -24,9 +24,17 @@ on:
         required: false
         default: "main"
       strata_ref:
-        description: "Strata ref: 'latest' release, tag, or commit"
+        description: "Strata ref override: 'latest' release, 'main' HEAD, tag or commit (empty = follow the channel)"
         required: false
-        default: "latest"
+        default: ""
+      channel:
+        description: "Image channel: 'nightly' (upstream HEAD builds) or 'stable' (upstream releases)"
+        type: choice
+        options:
+          - nightly
+          - stable
+        required: false
+        default: "nightly"
       edge0_ref:
         description: "Edge0 ref: 'latest' (repo HEAD), tag, or commit"
         required: false
@@ -139,7 +147,10 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BUILD_CUDA: ${{ inputs.build_cuda }}
           # Temporary pause after the manual Inkling build; resumes automatically.
-          SCHEDULE_PAUSE_UNTIL: "2026-12-01"
+          # 2026-12-08: the nightly channel now builds on every scheduled run,
+          # and the 2026-12-10 run would race the manual nightly build (same
+          # concurrency group -> one of them gets cancelled). Skip it.
+          SCHEDULE_PAUSE_UNTIL: "2026-12-11"
         run: |
           pause_until="${SCHEDULE_PAUSE_UNTIL}"
           today=$(date -u +%F)
@@ -208,7 +219,12 @@ jobs:
           LLAMA_REF: ${{ inputs.llama_cpp_ref || 'master' }}
           AUDIOCPP_REF: ${{ inputs.audiocpp_ref || 'main' }}
           LS_VERSION: ${{ inputs.llama_swap_version || 'main' }}
-          STRATA_REF: ${{ inputs.strata_ref || 'latest' }}
+          # Channel: 'nightly' -> Strata main HEAD + the vLLM nightly wheels,
+          # pushed as :nightly. 'stable' -> the upstream releases, pushed as
+          # :latest. On push/schedule the inputs are empty, so the default
+          # channel (nightly) applies. strata_ref pins Strata explicitly.
+          STRATA_REF: ${{ inputs.strata_ref || (inputs.channel == 'stable' && 'latest' || 'main') }}
+          VLLM_NIGHTLY: ${{ inputs.channel == 'stable' && '0' || '1' }}
           EDGE0_REF: ${{ inputs.edge0_ref || 'latest' }}
           # Authenticate the api.github.com release lookups in
           # build-image.sh - anonymous calls from shared runner IPs
@@ -257,7 +273,7 @@ jobs:
           INCLUDE_AUDIOCPP: ${{ inputs.include_audiocpp == true && '1' || '0' }}
           INCLUDE_LLAMATTS: ${{ inputs.include_llamatts == true && '1' || '0' }}
           BUILD_ROOTLESS: ${{ inputs.build_rootless == true && '1' || '0' }}
-          DOCKER_IMAGE_TAG: ghcr.io/${{ github.repository }}:latest
+          DOCKER_IMAGE_TAG: ghcr.io/${{ github.repository }}:${{ inputs.channel == 'stable' && 'latest' || 'nightly' }}
           BUILDX_BUILDER: ${{ env.ACT == 'true' && 'llama-swap-builder' || '' }}
         run: |
           chmod +x docker/unified/build-image.sh
@@ -268,7 +284,7 @@ jobs:
         env:
           BUILD_ROOTLESS: ${{ inputs.build_rootless == true && '1' || '0' }}
         run: |
-          BASE_TAG="ghcr.io/${{ github.repository }}:latest"
+          BASE_TAG="ghcr.io/${{ github.repository }}:${{ inputs.channel == 'stable' && 'latest' || 'nightly' }}"
           DATE_TAG=$(date -u +%Y-%m-%d)
 
           docker push "${BASE_TAG}"

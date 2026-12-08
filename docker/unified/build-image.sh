@@ -163,6 +163,7 @@ for arg in "$@"; do
             echo "  EDGE0_REF            Pin Edge0 to a commit or tag (default: main HEAD)"
             echo "  LS_VERSION           Override llama-swap version (e.g., '170' or 'latest')"
             echo "  VLLM_OMNI_REF        Pin vLLM-Omni explicitly (default: auto-aligned to VLLM_VERSION)"
+            echo "  VLLM_NIGHTLY=1       Install vLLM from the nightly index (main-branch wheels)"
             echo "  INCLUDE_VLLM_OMNI=1  Same as --vllm-omni (likewise INCLUDE_VLLM_GGUF)"
             echo "  INCLUDE_VLLM=0       Same as --no-vllm (likewise for the other components)"
             exit 0
@@ -353,6 +354,28 @@ else
     echo "llama-swap: latest HEAD: ${LS_HASH}"
 fi
 
+# Resolve Strata's newest GitHub release tag. Run #99 (2026-11-04): anonymous
+# api.github.com calls from shared Actions runner IPs get random 403 rate-limits.
+# Authenticate when a token is available (the workflow passes GITHUB_TOKEN) and
+# retry before giving up.
+resolve_latest_strata_release() {
+    local tag="" _try _strata_url
+    for _try in 1 2 3; do
+        _strata_url="https://api.github.com/repos/Niko1221/Strata/releases/latest"
+        if [[ -n "${GITHUB_TOKEN}" ]]; then
+            tag=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" "${_strata_url}" \
+                | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
+        else
+            tag=$(curl -fsSL "${_strata_url}" \
+                | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
+        fi
+        [[ -n "${tag}" ]] && break
+        echo "WARN: resolve Strata release tag failed (attempt ${_try}/3), retrying" >&2
+        sleep 10
+    done
+    echo "${tag}"
+}
+
 # Resolve Strata ref. Always "latest" unless a caller overrides it: follow
 # Strata's newest GitHub release so every build (manual, push, and the 3-day
 # cron) picks up the current engine without anyone remembering to bump a pin.
@@ -364,24 +387,7 @@ if [[ "$INCLUDE_STRATA" != "1" ]]; then
     STRATA_HASH="disabled"
 else
     if [[ "${STRATA_REF}" == "latest" || "${STRATA_REF}" == "release" ]]; then
-        # Run #99 (2026-11-04): anonymous api.github.com calls from shared
-        # Actions runner IPs get random 403 rate-limits. Authenticate when a
-        # token is available (workflow passes GITHUB_TOKEN) and retry before
-        # giving up.
-        STRATA_REF=""
-        for _try in 1 2 3; do
-            _strata_url="https://api.github.com/repos/Niko1221/Strata/releases/latest"
-            if [[ -n "${GITHUB_TOKEN}" ]]; then
-                STRATA_REF=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" "${_strata_url}" \
-                    | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
-            else
-                STRATA_REF=$(curl -fsSL "${_strata_url}" \
-                    | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
-            fi
-            [[ -n "${STRATA_REF}" ]] && break
-            echo "WARN: resolve Strata release tag failed (attempt ${_try}/3), retrying" >&2
-            sleep 10
-        done
+        STRATA_REF=$(resolve_latest_strata_release)
         [[ -n "${STRATA_REF}" ]] || {
             echo "ERROR: could not resolve the latest Strata release tag" >&2; exit 1; }
     fi
@@ -394,6 +400,23 @@ else
     case "${STRATA_REF}" in
         v[0-9]*) STRATA_RELEASE_TAG="${STRATA_REF}" ;;
     esac
+    # A build from a BRANCH has no release assets either: the nightly channel
+    # builds Strata's main HEAD, so the q4_lite package is taken from the newest
+    # release instead. It is a separate program from the engine beside it (the
+    # qwen4exp geometry), and the newest released one is the closest match. An
+    # explicit commit pin still leaves the tag empty, so install-strata.sh stops
+    # loudly rather than pairing an engine with a foreign package.
+    if [[ -z "${STRATA_RELEASE_TAG}" && "${INCLUDE_Q4LITE}" == "1" ]]; then
+        case "${STRATA_REF}" in
+            main|master|HEAD)
+                STRATA_RELEASE_TAG=$(resolve_latest_strata_release)
+                [[ -n "${STRATA_RELEASE_TAG}" ]] || {
+                    echo "ERROR: could not resolve a Strata release tag for the q4_lite package" >&2
+                    exit 1; }
+                echo "strata: q4_lite package taken from release ${STRATA_RELEASE_TAG}"
+                ;;
+        esac
+    fi
 fi
 
 # Resolve the Edge0 ref. Default: HEAD of the repository (the project ships
@@ -426,31 +449,58 @@ fi
 VLLM_VERSION=""
 VLLM_OMNI_VERSION=""
 SGLANG_VERSION=""
+# VLLM_NIGHTLY=1 installs vLLM from the nightly index (wheels built from
+# vLLM's main branch, never published on PyPI). The stable path keeps using
+# the newest PyPI release.
+VLLM_NIGHTLY="${VLLM_NIGHTLY:-0}"
+VLLM_NIGHTLY_INDEX="${VLLM_NIGHTLY_INDEX:-https://wheels.vllm.ai/nightly}"
 if [[ "$INCLUDE_VLLM" != "1" ]]; then
     echo "vllm: skipped (INCLUDE_VLLM=0)"
     VLLM_VERSION="disabled"
     VLLM_OMNI_VERSION="disabled"
 else
-    echo "Resolving vLLM version from PyPI..."
-    if ! VLLM_VERSION=$(curl -fsSL https://pypi.org/pypi/vllm/json | python3 -c "import json,sys; print(json.load(sys.stdin)['info']['version'])" 2>&1); then
-        echo "ERROR: Failed to resolve vLLM version from PyPI" >&2
-        echo "  curl/python output: ${VLLM_VERSION}" >&2
-        exit 1
-    fi
-    echo "vllm: latest PyPI version: ${VLLM_VERSION}"
-
-    if [[ "$INCLUDE_VLLM_OMNI" == "1" ]]; then
-        echo "Resolving vLLM-Omni version (aligned to vLLM ${VLLM_VERSION})..."
-        if ! VLLM_OMNI_VERSION=$(resolve_omni_version "${VLLM_VERSION}" 2>&1); then
-            echo "ERROR: Failed to resolve a vLLM-Omni version aligned to vLLM ${VLLM_VERSION}" >&2
-            echo "  resolver output: ${VLLM_OMNI_VERSION}" >&2
-            echo "  Pin one explicitly: VLLM_OMNI_REF=0.31.0rc1 ./build-image.sh --cuda --vllm-omni" >&2
+    if [[ "$VLLM_NIGHTLY" == "1" ]]; then
+        # The index publishes one wheel per commit. The link TEXT carries the
+        # plain version (the href is percent-encoded: %2B instead of +), so match
+        # on the text between > and < and take the first x86_64 entry. The
+        # version string is pinned so BuildKit re-runs this layer whenever the
+        # nightly version changes.
+        echo "Resolving vLLM nightly version from ${VLLM_NIGHTLY_INDEX} ..."
+        VLLM_VERSION=$(curl -fsSL "${VLLM_NIGHTLY_INDEX}/vllm/" \
+            | grep -o '>vllm-[^-]*-cp3[0-9]-abi3-manylinux_2_28_x86_64\.whl<' \
+            | head -1 \
+            | sed -E 's/^>vllm-(.*)-cp3[0-9]-abi3-.*</\1/' || true)
+        if [[ -z "$VLLM_VERSION" ]]; then
+            echo "ERROR: could not resolve a vLLM nightly wheel from ${VLLM_NIGHTLY_INDEX}" >&2
             exit 1
         fi
-        echo "vllm-omni: aligned version: ${VLLM_OMNI_VERSION}"
-    else
+        echo "vllm: nightly version: ${VLLM_VERSION}"
+        # vLLM-Omni releases are aligned to the vLLM *release* line; there is no
+        # Omni build matching a nightly vLLM, so the add-on stays off.
         VLLM_OMNI_VERSION="disabled"
-        echo "vllm-omni: skipped (INCLUDE_VLLM_OMNI=0)"
+        echo "vllm-omni: skipped (no Omni release is aligned to a nightly vLLM)"
+    else
+        echo "Resolving vLLM version from PyPI..."
+        if ! VLLM_VERSION=$(curl -fsSL https://pypi.org/pypi/vllm/json | python3 -c "import json,sys; print(json.load(sys.stdin)['info']['version'])" 2>&1); then
+            echo "ERROR: Failed to resolve vLLM version from PyPI" >&2
+            echo "  curl/python output: ${VLLM_VERSION}" >&2
+            exit 1
+        fi
+        echo "vllm: latest PyPI version: ${VLLM_VERSION}"
+
+        if [[ "$INCLUDE_VLLM_OMNI" == "1" ]]; then
+            echo "Resolving vLLM-Omni version (aligned to vLLM ${VLLM_VERSION})..."
+            if ! VLLM_OMNI_VERSION=$(resolve_omni_version "${VLLM_VERSION}" 2>&1); then
+                echo "ERROR: Failed to resolve a vLLM-Omni version aligned to vLLM ${VLLM_VERSION}" >&2
+                echo "  resolver output: ${VLLM_OMNI_VERSION}" >&2
+                echo "  Pin one explicitly: VLLM_OMNI_REF=0.31.0rc1 ./build-image.sh --cuda --vllm-omni" >&2
+                exit 1
+            fi
+            echo "vllm-omni: aligned version: ${VLLM_OMNI_VERSION}"
+        else
+            VLLM_OMNI_VERSION="disabled"
+            echo "vllm-omni: skipped (INCLUDE_VLLM_OMNI=0)"
+        fi
     fi
 fi
 
@@ -507,6 +557,7 @@ BUILD_ARGS=(
     --build-arg "LS_VERSION=${LS_HASH}"
     --build-arg "VLLM_VERSION=${VLLM_VERSION}"
     --build-arg "VLLM_OMNI_VERSION=${VLLM_OMNI_VERSION}"
+    --build-arg "VLLM_NIGHTLY=${VLLM_NIGHTLY}"
     --build-arg "SGLANG_VERSION=${SGLANG_VERSION}"
     --build-arg "STRATA_COMMIT_HASH=${STRATA_HASH}"
     --build-arg "STRATA_RELEASE_TAG=${STRATA_RELEASE_TAG}"
