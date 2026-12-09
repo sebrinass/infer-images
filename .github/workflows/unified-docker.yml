@@ -28,13 +28,13 @@ on:
         required: false
         default: ""
       channel:
-        description: "Image channel: 'nightly' (upstream HEAD builds) or 'stable' (upstream releases)"
+        description: "Image channel: 'stable' (upstream release tags) or 'nightly' (upstream HEAD)"
         type: choice
         options:
-          - nightly
           - stable
+          - nightly
         required: false
-        default: "nightly"
+        default: "stable"
       edge0_ref:
         description: "Edge0 ref: 'latest' (repo HEAD), tag, or commit"
         required: false
@@ -75,10 +75,15 @@ on:
         required: false
         default: false
       include_strata:
-        description: "Include Strata Qwen3.8-Flash-Next engine"
+        description: "Include the Strata runtime (terminal server + components dir)"
         type: boolean
         required: false
         default: true
+      include_strata_engine:
+        description: "Compile the Strata main engine (Qwen3.8-Flash-Next shape, ~20 min CUDA). Off = Qwen4-only build"
+        type: boolean
+        required: false
+        default: false
       include_inkling:
         description: "Include Inkling-2-Mini engine (requires Strata)"
         type: boolean
@@ -110,7 +115,7 @@ on:
         required: false
         default: false
       build_rootless:
-        description: "Also build the rootless (non-root user) variant (off by default)"
+        description: "Removed 2026-12-09 (the re-chown cost a full extra ~20 GB layer); ignored"
         type: boolean
         required: false
         default: false
@@ -244,12 +249,19 @@ jobs:
           # components are always ON; checkboxes only matter for manual runs.
           INCLUDE_LLAMA: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_llama == true) && '1' || '0' }}
           INCLUDE_LLAMA_SWAP: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_llama_swap == true) && '1' || '0' }}
-          INCLUDE_VLLM: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_vllm == true) && '1' || '0' }}
+          # vLLM is opt-in as of 2026-12-09: nothing in the live config needs it
+          # (hs-decide now brings its own CUDA torch), and it is the single
+          # biggest component (~4.7 GB). Manual runs can still ask for it.
+          INCLUDE_VLLM: ${{ inputs.include_vllm == true && '1' || '0' }}
           # vLLM add-ons are opt-in: only an explicit `true` (manual run with
           # the box checked) enables them; push/schedule builds leave them out.
           INCLUDE_VLLM_OMNI: ${{ inputs.include_vllm_omni == true && '1' || '0' }}
           INCLUDE_VLLM_GGUF: ${{ inputs.include_vllm_gguf == true && '1' || '0' }}
           INCLUDE_STRATA: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_strata == true) && '1' || '0' }}
+          # The main engine is now a separate switch from the runtime: the image
+          # this repo's consumer actually runs is Qwen4-only, so the ~20 min
+          # sm_86 CUDA compile of the Flash-Next shape is opt-in.
+          STRATA_BUILD_ENGINE: ${{ inputs.include_strata_engine == true && '1' || '0' }}
           # Inkling is opt-in: only an explicit `true` on a manual run enables it,
           # push/schedule builds leave it out. INCLUDE_STRATA=0 also forces it off.
           INCLUDE_INKLING: ${{ inputs.include_inkling == true && '1' || '0' }}
@@ -274,7 +286,6 @@ jobs:
           # `inputs` value compares false against `true`, so it yields '0'.)
           INCLUDE_AUDIOCPP: ${{ inputs.include_audiocpp == true && '1' || '0' }}
           INCLUDE_LLAMATTS: ${{ inputs.include_llamatts == true && '1' || '0' }}
-          BUILD_ROOTLESS: ${{ inputs.build_rootless == true && '1' || '0' }}
           # One rolling tag for the only consumer (the Llama-Swap container
           # tracks :latest). The channel changes what goes INTO the image, not
           # the tag name, so the container never has to be touched.
@@ -287,7 +298,6 @@ jobs:
       - name: Push to GitHub Container Registry
         if: ${{ !env.ACT && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.push_to_ghcr == true) }}
         env:
-          BUILD_ROOTLESS: ${{ inputs.build_rootless == true && '1' || '0' }}
         run: |
           BASE_TAG="ghcr.io/${{ github.repository }}:latest"
           DATE_TAG=$(date -u +%Y-%m-%d)
@@ -296,11 +306,4 @@ jobs:
           docker tag "${BASE_TAG}" "${BASE_TAG}-${DATE_TAG}"
           docker push "${BASE_TAG}-${DATE_TAG}"
 
-          # The rootless variant is opt-in (BUILD_ROOTLESS=1). It is a separate
-          # image with its own ~20 GB chown layer, and nothing consumes it.
-          if [ "${BUILD_ROOTLESS}" = "1" ]; then
-            ROOTLESS_TAG="${BASE_TAG}-rootless"
-            docker push "${ROOTLESS_TAG}"
-            docker tag "${ROOTLESS_TAG}" "${ROOTLESS_TAG}-${DATE_TAG}"
-            docker push "${ROOTLESS_TAG}-${DATE_TAG}"
-          fi
+          # The rootless variant was removed on 2026-12-09.

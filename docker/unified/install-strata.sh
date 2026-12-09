@@ -39,11 +39,15 @@ STRATA_VISION="${STRATA_BUILD_VISION:-0}"
 STRATA_SPLIT="${STRATA_BUILD_SPLIT:-0}"
 STRATA_BUILD_INKLING="${STRATA_BUILD_INKLING:-0}"
 STRATA_BUILD_Q4LITE="${STRATA_BUILD_Q4LITE:-1}"
+# 0 = do not compile the main engine (Qwen3.8-Flash-Next shape) and do not ship
+# its component. The terminal runtime, the vision encoder and q4_lite stay: a
+# build that only serves Qwen4 needs those and nothing else.
+STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE:-1}"
 SRC=/src/Strata
 VENV="${SRC}/terminal/.venv"
 
 # exported: the staging heredoc below runs as a child process and reads these
-export STRATA_ARCH STRATA_VISION STRATA_SPLIT STRATA_BUILD_INKLING STRATA_BUILD_Q4LITE
+export STRATA_ARCH STRATA_VISION STRATA_SPLIT STRATA_BUILD_INKLING STRATA_BUILD_Q4LITE STRATA_BUILD_ENGINE
 
 # Never pin Strata: an empty or "latest" ref is resolved to the newest release
 # tag here, so even a direct call (or a build that forgets to pass a hash) picks
@@ -88,6 +92,7 @@ NINJA_BIN="$(command -v ninja || true)"
 [ -n "$NINJA_BIN" ] || { echo "ERROR: ninja missing from the venv - requirements-build.txt changed?"; exit 1; }
 echo "--- ninja: ${NINJA_BIN} ($("$NINJA_BIN" --version 2>/dev/null || echo '?'))"
 
+if [ "$STRATA_BUILD_ENGINE" = "1" ]; then
 # --- engine: the same configure line as Strata's tools/docker/Dockerfile.src.
 #     "86-real;86-virtual": machine code for sm_86 plus PTX for later cards.
 #     STRATA_PORTABLE=ON keeps the AVX2 floor: the runner CPU has AVX-512, the
@@ -131,6 +136,9 @@ if [ "$STRATA_BUILD_INKLING" = "1" ]; then
     build_targets+=(strata-inkling)
 fi
 "$VENV/bin/cmake" --build build --target "${build_targets[@]}" -j "$(nproc)"
+else
+    echo "--- engine: skipped (STRATA_BUILD_ENGINE=0), q4_lite only"
+fi
 
 if [ "$STRATA_VISION" = "1" ]; then
     "$VENV/bin/cmake" -G Ninja -S terminal/tools/vision -B build-vision \
@@ -140,7 +148,7 @@ if [ "$STRATA_VISION" = "1" ]; then
     "$VENV/bin/cmake" --build build-vision --target strata-vision -j "$(nproc)"
 fi
 
-if [ "$STRATA_SPLIT" = "1" ]; then
+if [ "$STRATA_BUILD_ENGINE" = "1" ] && [ "$STRATA_SPLIT" = "1" ]; then
     "$VENV/bin/cmake" -G Ninja -S engine -B build-split \
         "-DCMAKE_MAKE_PROGRAM=${NINJA_BIN}" \
         -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON \
@@ -199,10 +207,11 @@ def source_version():
 
 eng = terminal / "engine"
 eng.mkdir(parents=True, exist_ok=True)
-shutil.copy2(src / "build" / "strata", eng / "strata")
-kq = src / "build" / "libstrata_kq.so"
-if kq.exists():
-    shutil.copy2(kq, eng / "libstrata_kq.so")
+if os.environ.get("STRATA_BUILD_ENGINE", "1") == "1":
+    shutil.copy2(src / "build" / "strata", eng / "strata")
+    kq = src / "build" / "libstrata_kq.so"
+    if kq.exists():
+        shutil.copy2(kq, eng / "libstrata_kq.so")
 
 vision = "none"
 if os.environ.get("STRATA_VISION") == "1":
@@ -288,7 +297,12 @@ package_component() {
     "$VENV/bin/python" "$SRC/tools/packaging/package_engine.py" "${package_args[@]}" --out "$5"
 }
 
-package_component strata "" "$SRC/build/strata" "$stage_root/main" "$components/engine"
+if [ "$STRATA_BUILD_ENGINE" = "1" ]; then
+    package_component strata "" "$SRC/build/strata" "$stage_root/main" "$components/engine"
+else
+    echo "--- components: strata-engine not packaged (STRATA_BUILD_ENGINE=0)"
+    rmdir "$components/engine" 2>/dev/null || true
+fi
 
 if [ "$STRATA_BUILD_INKLING" = "1" ]; then
     ink_bin=""

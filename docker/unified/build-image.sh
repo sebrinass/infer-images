@@ -44,6 +44,8 @@ INCLUDE_INKLING="${INCLUDE_INKLING:-0}"
 # Strata build already resolves (no second geometry compile). --no-q4lite for an
 # offline runner or a release whose feed has no q4_lite package for the CUDA major.
 INCLUDE_Q4LITE="${INCLUDE_Q4LITE:-1}"
+INCLUDE_STRATA_RUNTIME="${INCLUDE_STRATA_RUNTIME:-1}"
+STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE:-1}"
 # Edge0 (edge0-strata, the latent-MoE fork used by the 145B / 120B packs).
 # Opt-in (default off) as of 2026-11-16: the 120B pack measured ~14 tok/s on
 # 2x A2 and lost to Swift-Qwen3.8-27B on five of six quality benchmarks, so the
@@ -57,7 +59,7 @@ INCLUDE_HSDECIDE="${INCLUDE_HSDECIDE:-0}"
 # image layered on top of the main one. It re-chowns ~20 GB of venv files,
 # which Docker turns into a full extra copy of them in a new layer. Nothing
 # on this box consumes it, so it is opt-in.
-BUILD_ROOTLESS="${BUILD_ROOTLESS:-0}"
+# The rootless variant was removed: re-chowning the venvs cost a full extra layer.
 
 for arg in "$@"; do
     case $arg in
@@ -80,7 +82,7 @@ for arg in "$@"; do
             INCLUDE_LLAMATTS=1
             ;;
         --rootless)
-            BUILD_ROOTLESS=1
+            echo "NOTE: --rootless is gone: the image ships root-only now. Ignoring."
             ;;
         --no-llama-swap)
             INCLUDE_LLAMA_SWAP=0
@@ -114,6 +116,18 @@ for arg in "$@"; do
             ;;
         --no-q4lite)
             INCLUDE_Q4LITE=0
+            ;;
+        --strata-engine)
+            STRATA_BUILD_ENGINE=1
+            ;;
+        --no-strata-engine)
+            STRATA_BUILD_ENGINE=0
+            ;;
+        --strata-runtime)
+            INCLUDE_STRATA_RUNTIME=1
+            ;;
+        --no-strata-runtime)
+            INCLUDE_STRATA_RUNTIME=0
             ;;
         --no-edge0)
             INCLUDE_EDGE0=0
@@ -154,7 +168,8 @@ for arg in "$@"; do
             echo "  --vllm-omni      Opt IN to vLLM-Omni (version auto-aligned to the vLLM line)"
             echo "  --vllm-gguf      Opt IN to vllm-gguf-plugin (GGUF models via vLLM)"
             echo "  --sd             Opt IN to stable-diffusion.cpp (off by default)"
-            echo "  --rootless       Also build the rootless (non-root user) variant (off by default)"
+            echo "  --strata-engine  Compile the Strata main engine (Qwen3.8-Flash-Next shape)"
+            echo "  --no-strata-engine  Skip that compile: Qwen4 q4_lite only (default: on)"
             echo ""
             echo "Environment variables:"
             echo "  DOCKER_IMAGE_TAG     Set custom image tag (default: infer-images:latest)"
@@ -184,14 +199,27 @@ if [[ "$INCLUDE_VLLM" != "1" ]]; then
     INCLUDE_VLLM_GGUF=0
 fi
 
-if [[ "$INCLUDE_STRATA" != "1" && "$INCLUDE_INKLING" == "1" ]]; then
-    echo "NOTE: --no-strata removes the Strata venv entirely; forcing Inkling off."
+# --no-strata is the master switch: it takes the runtime and every shape with it.
+if [[ "$INCLUDE_STRATA" != "1" ]]; then
+    if [[ "$STRATA_BUILD_ENGINE" == "1" || "$INCLUDE_Q4LITE" == "1" || "$INCLUDE_INKLING" == "1" ]]; then
+        echo "NOTE: --no-strata removes the whole Strata tree; forcing engine/q4_lite/Inkling off."
+    fi
+    STRATA_BUILD_ENGINE=0
+    INCLUDE_Q4LITE=0
+    INCLUDE_INKLING=0
+    INCLUDE_STRATA_RUNTIME=0
+fi
+
+# Inkling is built by the engine's cmake project, so it needs the engine.
+if [[ "$STRATA_BUILD_ENGINE" != "1" && "$INCLUDE_INKLING" == "1" ]]; then
+    echo "NOTE: --no-strata-engine cannot build Inkling; forcing Inkling off."
     INCLUDE_INKLING=0
 fi
 
-if [[ "$INCLUDE_STRATA" != "1" && "$INCLUDE_Q4LITE" == "1" ]]; then
-    echo "NOTE: --no-strata removes the Strata venv entirely; forcing q4_lite off."
-    INCLUDE_Q4LITE=0
+# A shape without the terminal runtime cannot start, so the runtime wins.
+if [[ "$INCLUDE_STRATA" == "1" && "$INCLUDE_STRATA_RUNTIME" != "1" && ( "$STRATA_BUILD_ENGINE" == "1" || "$INCLUDE_Q4LITE" == "1" || "$INCLUDE_INKLING" == "1" ) ]]; then
+    echo "NOTE: a Strata shape needs the terminal runtime; forcing INCLUDE_STRATA_RUNTIME=1."
+    INCLUDE_STRATA_RUNTIME=1
 fi
 
 # Git repository URLs
@@ -535,7 +563,8 @@ for pair in "llama.cpp:${INCLUDE_LLAMA}" \
             "vLLM-Omni:${INCLUDE_VLLM_OMNI}" \
             "vLLM-GGUF-plugin:${INCLUDE_VLLM_GGUF}" \
             "SGLang:${INCLUDE_SGLANG}" \
-            "Strata Qwen:${INCLUDE_STRATA}" \
+            "Strata runtime:${INCLUDE_STRATA_RUNTIME}" \
+            "Strata engine:${STRATA_BUILD_ENGINE}" \
             "Inkling-2-Mini:${INCLUDE_INKLING}" \
             "Qwen4-35B-A3B:${INCLUDE_Q4LITE}" \
             "Edge0:${INCLUDE_EDGE0}" \
@@ -571,6 +600,8 @@ BUILD_ARGS=(
     --build-arg "INCLUDE_VLLM_GGUF=${INCLUDE_VLLM_GGUF}"
     --build-arg "INCLUDE_SGLANG=${INCLUDE_SGLANG}"
     --build-arg "INCLUDE_STRATA=${INCLUDE_STRATA}"
+    --build-arg "INCLUDE_STRATA_RUNTIME=${INCLUDE_STRATA_RUNTIME}"
+    --build-arg "STRATA_BUILD_ENGINE=${STRATA_BUILD_ENGINE}"
     --build-arg "INCLUDE_INKLING=${INCLUDE_INKLING}"
     --build-arg "INCLUDE_Q4LITE=${INCLUDE_Q4LITE}"
     --build-arg "INCLUDE_EDGE0=${INCLUDE_EDGE0}"
@@ -662,6 +693,7 @@ echo "Running static verification (no GPU required)..."
 if ! docker run --rm --entrypoint bash \
     -e INCLUDE_VLLM="$INCLUDE_VLLM" -e INCLUDE_VLLM_OMNI="$INCLUDE_VLLM_OMNI" -e INCLUDE_VLLM_GGUF="$INCLUDE_VLLM_GGUF" \
     -e INCLUDE_SGLANG="$INCLUDE_SGLANG" -e INCLUDE_STRATA="$INCLUDE_STRATA" -e INCLUDE_INKLING="$INCLUDE_INKLING" \
+    -e INCLUDE_STRATA_RUNTIME="$INCLUDE_STRATA_RUNTIME" -e STRATA_BUILD_ENGINE="$STRATA_BUILD_ENGINE" \
     -e INCLUDE_Q4LITE="$INCLUDE_Q4LITE" \
     -e INCLUDE_EDGE0="$INCLUDE_EDGE0" \
     "${DOCKER_IMAGE_TAG}" -c '
@@ -726,9 +758,13 @@ if ! docker run --rm --entrypoint bash \
     echo "AMD vulkan driver removed OK"
     echo "--- strata ---"
     if [ "$INCLUDE_STRATA" = "1" ]; then
-        test -x /opt/strata/terminal/engine/strata && echo "strata engine present: $(/opt/strata/terminal/engine/strata --version 2>/dev/null | head -1 || echo ok)"
-        main_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-engine\", {\"backend\": \"cuda\"}))")
-        test -x "$main_exe"
+        if [ "$STRATA_BUILD_ENGINE" = "1" ]; then
+            test -x /opt/strata/terminal/engine/strata && echo "strata engine present: $(/opt/strata/terminal/engine/strata --version 2>/dev/null | head -1 || echo ok)"
+            main_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-engine\", {\"backend\": \"cuda\"}))")
+            test -x "$main_exe"
+        else
+            echo "strata engine: disabled (STRATA_BUILD_ENGINE=0)"
+        fi
         if [ "$INCLUDE_INKLING" = "1" ]; then
             ink_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-inkling\", {\"backend\": \"cuda\"}))")
             test -x "$ink_exe"
@@ -779,29 +815,6 @@ echo "Static verification passed."
 
 echo ""
 echo "=========================================="
-if [[ "$BUILD_ROOTLESS" == "1" ]]; then
-echo "Building rootless image..."
-echo "=========================================="
-echo ""
-
-ROOTLESS_TAG="${DOCKER_IMAGE_TAG}-rootless"
-DOCKER_BUILDKIT=1 docker build -t "${ROOTLESS_TAG}" - <<EOF
-FROM ${DOCKER_IMAGE_TAG}
-USER root
-RUN groupadd --system --gid 10001 llama-swap && \\
-    useradd --system --uid 10001 --gid 10001 \\
-      --home /app --shell /sbin/nologin llama-swap && \\
-    chown -R 10001:10001 /etc/llama-swap /models /opt/vllm-venv /opt/sglang-venv /opt/strata
-USER 10001
-EOF
-
-echo "Rootless image built: ${ROOTLESS_TAG}"
-else
-echo "Rootless image: skipped (BUILD_ROOTLESS=0)"
-echo "  (it re-chowns ~20 GB of venv files, which Docker copies into a full"
-echo "   extra layer; opt in with --rootless or BUILD_ROOTLESS=1)"
-ROOTLESS_TAG=""
-fi
 
 echo ""
 echo "=========================================="

@@ -65,9 +65,22 @@ ARG INCLUDE_VLLM=1
 ARG INCLUDE_VLLM_OMNI=0
 ARG INCLUDE_VLLM_GGUF=0
 ARG INCLUDE_SGLANG=0
+# Strata is three separable pieces, so a build can carry any one of them:
+#   INCLUDE_STRATA_RUNTIME  the Python terminal server + components dir. Every
+#                           strata shape needs it, engine or not.
+#   STRATA_BUILD_ENGINE     the main engine binary (Qwen3.8-Flash-Next shape):
+#                           cmake + ninja here, the slowest step in the image.
+#                           Off = that shape is not shipped and ~20 min of CUDA
+#                           compile is skipped; the terminal runtime stays.
+#   INCLUDE_Q4LITE          Qwen4-35B-A3B's q4_lite shape, fetched as the signed
+#                           release package (no compile).
+# INCLUDE_STRATA stays the master switch: 0 turns the runtime and every shape
+# off with it.
 ARG INCLUDE_STRATA=1
+ARG INCLUDE_STRATA_RUNTIME=1
+ARG STRATA_BUILD_ENGINE=1
 # Inkling is opt-in (default 0): the dual-A2 EP2 build was slower than Qwen for
-# long agent sessions. INCLUDE_STRATA=0 always wins and removes the venv too.
+# long agent sessions.
 ARG INCLUDE_INKLING=0
 # Qwen4-35B-A3B runs on the q4_lite geometry, a SECOND program beside the engine
 # that engine/CMakeLists.txt does not build. Strata publishes that pair as a
@@ -227,7 +240,8 @@ ARG VLLM_NIGHTLY=0
 #
 # INCLUDE_VLLM=0 leaves an empty (but valid) venv behind, so the runtime
 # COPY --from below stays a no-op instead of failing.
-RUN if [ "$INCLUDE_VLLM" = "1" ]; then \
+RUN --mount=type=cache,target=/root/.cache/uv \
+    if [ "$INCLUDE_VLLM" = "1" ]; then \
         set -- "vllm==${VLLM_VERSION}"; \
         if [ "$INCLUDE_VLLM_OMNI" = "1" ]; then \
             set -- "$@" "vllm-omni==${VLLM_OMNI_VERSION}"; \
@@ -291,7 +305,8 @@ ARG SGLANG_VERSION=latest
 # pattern as vllm: a new upstream release automatically triggers a rebuild.
 #
 # INCLUDE_SGLANG=0 leaves an empty (but valid) venv behind (see vllm-build).
-RUN if [ "$INCLUDE_SGLANG" = "1" ]; then \
+RUN --mount=type=cache,target=/root/.cache/uv \
+    if [ "$INCLUDE_SGLANG" = "1" ]; then \
         uv pip install --prerelease=allow "sglang==${SGLANG_VERSION}"; \
     else \
         echo "INCLUDE_SGLANG=0 -> skipping SGLang install (empty venv placeholder)"; \
@@ -314,6 +329,8 @@ ARG STRATA_COMMIT_HASH=latest
 # that pinned a commit - install-strata.sh then stops if it has to stage q4_lite.
 ARG STRATA_RELEASE_TAG=""
 ARG INCLUDE_STRATA=1
+ARG INCLUDE_STRATA_RUNTIME=1
+ARG STRATA_BUILD_ENGINE=1
 ARG INCLUDE_INKLING=0
 ARG INCLUDE_Q4LITE=1
 ARG STRATA_BUILD_VISION=1
@@ -321,15 +338,16 @@ ARG STRATA_BUILD_SPLIT=0
 COPY install-strata.sh /build/
 # INCLUDE_STRATA=0 skips the apt deps + the whole build and only creates the
 # placeholder paths the runtime COPY needs.
-RUN if [ "$INCLUDE_STRATA" = "1" ]; then \
+RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [ "$STRATA_BUILD_ENGINE" = "1" ] || [ "$INCLUDE_Q4LITE" = "1" ] || [ "$INCLUDE_INKLING" = "1" ]; }; then \
         apt-get update && apt-get install -y --no-install-recommends \
             python3.12-venv unzip \
             && rm -rf /var/lib/apt/lists/* \
             && STRATA_BUILD_VISION="${STRATA_BUILD_VISION}" STRATA_BUILD_SPLIT="${STRATA_BUILD_SPLIT}" \
+               STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE}" STRATA_BUILD_RUNTIME="${INCLUDE_STRATA_RUNTIME}" \
                STRATA_BUILD_INKLING="${INCLUDE_INKLING}" STRATA_BUILD_Q4LITE="${INCLUDE_Q4LITE}" \
                bash /build/install-strata.sh "${STRATA_COMMIT_HASH}" "${STRATA_RELEASE_TAG}"; \
     else \
-        echo "INCLUDE_STRATA=0 -> skipping Strata build"; \
+        echo "Strata off (INCLUDE_STRATA=0 or no runtime/engine/q4_lite/inkling requested)"; \
         mkdir -p /install/strata/terminal/.venv/bin; \
     fi
 
@@ -579,9 +597,15 @@ COPY --from=sd-build /install/lib/ /usr/local/lib/
 COPY --from=hsdecide-build /opt/hsdecide-src /opt/hsdecide-src
 COPY --from=hsdecide-build /usr/local/bin/hs-decide-serve /usr/local/bin/hs-decide-serve
 RUN if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
-        [ "$INCLUDE_VLLM" = "1" ] || { echo "INCLUDE_HSDECIDE=1 needs INCLUDE_VLLM=1: the serving package runs on that venv's CUDA torch" >&2; exit 1; }; \
-        /opt/vllm-venv/bin/python -m pip install --no-cache-dir --no-deps /opt/hsdecide-src/serving \
-        && /opt/vllm-venv/bin/python -c "import hindsight_decision" \
+        if [ "$INCLUDE_VLLM" = "1" ]; then \
+            /opt/vllm-venv/bin/python -m pip install --no-cache-dir --no-deps /opt/hsdecide-src/serving; \
+        else \
+            echo "INCLUDE_VLLM=0 -> installing hs-decide with its own CUDA torch"; \
+            /opt/vllm-venv/bin/python -m pip install --no-cache-dir \
+                --extra-index-url https://download.pytorch.org/whl/cu126 \
+                /opt/hsdecide-src/serving; \
+        fi \
+        && /opt/vllm-venv/bin/python -c "import hindsight_decision, torch; assert torch.cuda.is_available(), 'hs-decide needs a CUDA torch'" \
         && echo "hs-decide: installed into /opt/vllm-venv"; \
     else \
         echo "INCLUDE_HSDECIDE=0 -> hs-decide not installed"; \

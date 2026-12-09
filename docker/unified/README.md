@@ -8,10 +8,20 @@ unless you ask for it:
 - llama-server for LLMs, rerank and embedding model support (CUDA + Vulkan dual backend, runs on NVIDIA/AMD/Intel GPUs) — `--no-llama`
 - llama.cpp's llama-tts tool (opt-in, ~128 MB) — `--llamatts`
 - audiocpp_server for TTS and ASR (opt-in) — `--audiocpp` / `--no-audiocpp`
-- vLLM for OpenAI-compatible high-throughput serving — `--no-vllm` (~4.7 GB)
+- vLLM for OpenAI-compatible high-throughput serving — opt-in since 2026-12-09,
+  `--vllm` (~4.7 GB). Nothing in the live config needs it: hs-decide brings its
+  own CUDA torch now
 - SGLang (isolated venv, opt-in: vLLM covers the same models) — `--sglang` / `--no-sglang` (~9.5 GB)
-- Strata Qwen3.8-Flash-Next engine — `--no-strata` (~1 GB with the Python
-  server environment). Built from the latest Strata release.
+- Strata is three separable pieces (2026-12-09):
+  - the terminal runtime (`INCLUDE_STRATA_RUNTIME`, ~1 GB with the Python
+    server environment) — every shape needs it;
+  - the main engine, i.e. the Qwen3.8-Flash-Next shape (`STRATA_BUILD_ENGINE`,
+    `--strata-engine` / `--no-strata-engine`) — compiled from the latest Strata
+    release tag, ~20 min of sm_86 CUDA. Off by default: the live image is
+    Qwen4-only, so the compile is skipped and the Flash-Next shape is not shipped;
+  - Qwen4-35B-A3B (`INCLUDE_Q4LITE`, `--q4lite` / `--no-q4lite`) — the signed
+    q4_lite package from that same release, no compile.
+  `--no-strata` remains the master switch and turns all three off.
 - Inkling-2-Mini engine (opt-in, ~555 MB component) — `--inkling` /
   `--no-inkling`. Off by default after the dual-A2 EP2 build proved slower
   than Qwen for long agent sessions; it uses the same Strata checkout and is
@@ -24,17 +34,18 @@ unless you ask for it:
   published quality benchmarks.
 - the llama-swap binary itself (the image entrypoint) — `--no-llama-swap`
 - stable-diffusion.cpp (off by default, opt in with `--sd`)
-- Hindsight's hs-decide-1-flash decision model (off by default, opt in with
-  `--hsdecide`). A 0.8B single-forward classifier, not a generator, so it needs
+- Hindsight's hs-decide-1-flash decision model (`--hsdecide`). It no longer
+  needs vLLM: when `INCLUDE_VLLM=0` the package is installed with its own CUDA
+  torch (`--extra-index-url .../whl/cu126`) and the build asserts
+  `torch.cuda.is_available()`. A 0.8B single-forward classifier, not a generator, so it needs
   neither vLLM nor llama.cpp: the image vendors the `serving/` package (which
   adds `POST /v1/systemone`) and installs it, `--no-deps`, into `/opt/vllm-venv`
   so it runs on that venv's CUDA torch. Adds ~50 KB. The 1.5 GB weights are a
   host mount, not image content. On an A2 a decision with its candidates
   attached takes ~0.39 s, against ~31 s on the CPU cores; the file also ships a
   `hs-decide-serve` launcher. Requires `INCLUDE_VLLM=1`.
-- the rootless variant, a second image that runs as an unprivileged user
-  (off by default, opt in with `--rootless`; it re-chowns ~20 GB of venv
-  files, which Docker copies into a full extra layer)
+- ~~the rootless variant~~ — removed 2026-12-09: the re-chown of ~20 GB of venv
+  files cost a full extra layer and nothing here runs as non-root
 
 Two vLLM add-ons are opt-in as well (off by default):
 
