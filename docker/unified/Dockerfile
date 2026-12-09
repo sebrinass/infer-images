@@ -611,14 +611,14 @@ COPY --from=hsdecide-build /usr/local/bin/hs-decide-serve /usr/local/bin/hs-deci
 RUN if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
         if [ "$INCLUDE_VLLM" = "1" ]; then \
             /opt/vllm-venv/bin/python -m pip install --no-cache-dir --no-deps /opt/hsdecide-src/serving; \
-            /opt/vllm-venv/bin/python -c "import hindsight_decision, torch; assert torch.version.cuda" \
+            /opt/vllm-venv/bin/python -c "import hindsight_decision, torch; assert torch.version.cuda"; \
         else \
             /opt/vllm-venv/bin/python -m pip install --no-cache-dir "/opt/hsdecide-src/serving[server]"; \
             if ! /opt/vllm-venv/bin/python -c "import torch,sys; sys.exit(0 if torch.version.cuda else 1)"; then \
                 echo "hs-decide: CPU-only torch resolved, reinstalling the cu126 build"; \
                 /opt/vllm-venv/bin/python -m pip install --no-cache-dir --force-reinstall --index-url https://download.pytorch.org/whl/cu126 torch; \
             fi; \
-            /opt/vllm-venv/bin/python -c "import hindsight_decision, torch; assert torch.version.cuda, 'hs-decide needs a CUDA build of torch'" \
+            /opt/vllm-venv/bin/python -c "import hindsight_decision, torch; assert torch.version.cuda, 'hs-decide needs a CUDA build of torch'"; \
         fi; \
         echo "hs-decide: installed into /opt/vllm-venv"; \
     else \
