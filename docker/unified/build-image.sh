@@ -142,7 +142,7 @@ for arg in "$@"; do
             INCLUDE_HSDECIDE=1
             ;;
         --help|-h)
-            echo "Usage: ./build-image.sh [--cuda] [--no-cache] [--no-llama] [--no-audiocpp] [--audiocpp] [--llamatts] [--no-llama-swap] [--no-vllm] [--sglang] [--no-sglang] [--no-strata] [--inkling] [--no-inkling] [--edge0] [--no-edge0] [--vllm-omni] [--vllm-gguf] [--sd] [--hsdecide] [--rootless]"
+            echo "Usage: ./build-image.sh [--cuda] [--no-cache] [--no-llama] [--no-audiocpp] [--audiocpp] [--llamatts] [--no-llama-swap] [--no-vllm] [--sglang] [--no-sglang] [--no-strata] [--inkling] [--no-inkling] [--edge0] [--no-edge0] [--vllm-omni] [--vllm-gguf] [--sd] [--hsdecide]"
             echo ""
             echo "Options:"
             echo "  --cuda      Build the unified CUDA image (default)"
@@ -823,9 +823,6 @@ echo "=========================================="
 echo ""
 echo "Image tags:"
 echo "  ${DOCKER_IMAGE_TAG}"
-if [[ -n "${ROOTLESS_TAG}" ]]; then
-    echo "  ${ROOTLESS_TAG}"
-fi
 echo ""
 echo "Built with:"
 echo "  llama.cpp:            ${LLAMA_HASH}"
