@@ -438,6 +438,7 @@ ARG INCLUDE_VLLM_OMNI=0
 ARG INCLUDE_VLLM_GGUF=0
 ARG INCLUDE_SGLANG=0
 ARG INCLUDE_STRATA=1
+ARG STRATA_BUILD_ENGINE=1
 ARG INCLUDE_INKLING=0
 ARG INCLUDE_Q4LITE=1
 ARG INCLUDE_EDGE0=0
@@ -715,6 +716,7 @@ CMD ["-config", "/etc/llama-swap/config/config.yaml", "-listen", "0.0.0.0:8080"]
 # NOTE: keep the checks in sync with EXPECTED_BINARIES in build-image.sh.
 FROM runtime AS verify
 ARG INCLUDE_LLAMA=1
+ARG STRATA_BUILD_ENGINE=1
 ARG INCLUDE_AUDIOCPP=0
 ARG INCLUDE_LLAMA_SWAP=1
 ARG INCLUDE_VLLM=1
@@ -738,10 +740,14 @@ RUN set -e; \
         command -v vllm >/dev/null || { echo "verify: vllm MISSING" >&2; exit 1; }; \
     fi; \
     if [ "$INCLUDE_STRATA" = "1" ]; then \
-        test -x /opt/strata/terminal/engine/strata || { echo "verify: strata engine MISSING" >&2; exit 1; }; \
-        main_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c 'from strata_control import engine_component as e; print(e.expand("component:strata-engine", {"backend": "cuda"}))') \
-            || { echo "verify: strata component BROKEN" >&2; exit 1; }; \
-        test -x "$main_exe" || { echo "verify: strata component entrypoint MISSING" >&2; exit 1; }; \
+        if [ "$STRATA_BUILD_ENGINE" = "1" ]; then \
+            test -x /opt/strata/terminal/engine/strata || { echo "verify: strata engine MISSING" >&2; exit 1; }; \
+            main_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c 'from strata_control import engine_component as e; print(e.expand("component:strata-engine", {"backend": "cuda"}))') \
+                || { echo "verify: strata component BROKEN" >&2; exit 1; }; \
+            test -x "$main_exe" || { echo "verify: strata component entrypoint MISSING" >&2; exit 1; }; \
+        else \
+            echo "verify: strata engine disabled (STRATA_BUILD_ENGINE=0)"; \
+        fi; \
         if [ "$INCLUDE_INKLING" = "1" ]; then \
             ink_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c 'from strata_control import engine_component as e; print(e.expand("component:strata-inkling", {"backend": "cuda"}))') \
                 || { echo "verify: strata-inkling component BROKEN" >&2; exit 1; }; \
