@@ -114,7 +114,8 @@ ENV CCACHE_DIR=/ccache
 ENV CCACHE_MAXSIZE=2G
 ENV PATH="/usr/lib/ccache:${PATH}"
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
+    apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake git python3 python3-pip libssl-dev \
     curl ca-certificates ccache make wget \
     gcc-14 g++-14 \
@@ -190,7 +191,8 @@ ARG INCLUDE_VLLM_GGUF=0
 
 # gcc + python3.12-dev are required for Triton JIT kernel compilation at
 # runtime (e.g. cuda_utils.cu needs Python.h; triton needs a C compiler).
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
+    apt-get update && apt-get install -y --no-install-recommends \
     python3.12 python3.12-venv python3.12-dev python3-pip \
     gcc curl ca-certificates \
     espeak-ng ffmpeg \
@@ -283,7 +285,8 @@ FROM nvidia/cuda:13.3.0-runtime-ubuntu24.04 AS sglang-build
 ENV DEBIAN_FRONTEND=noninteractive
 ARG INCLUDE_SGLANG=0
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
+    apt-get update && apt-get install -y --no-install-recommends \
     python3.12 python3.12-venv python3.12-dev python3-pip \
     gcc curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -401,7 +404,8 @@ RUN if [ "$INCLUDE_SD" = "1" ]; then \
 FROM ubuntu:24.04 AS hsdecide-build
 ARG INCLUDE_HSDECIDE=0
 COPY install-hsdecide.sh /build/
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
+    apt-get update && apt-get install -y --no-install-recommends \
         python3.12 python3.12-venv python3-pip ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
@@ -486,7 +490,8 @@ ARG RUN_UID=0
 #
 # libatomic1 is only needed by the Strata engine, so it is guarded by
 # INCLUDE_STRATA.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
+    apt-get update && apt-get install -y --no-install-recommends \
     libgomp1 python3 python3.12-dev gcc curl ca-certificates ffmpeg \
     libvulkan1 mesa-vulkan-drivers \
     python3-numpy python3-sentencepiece python3-pip \
@@ -601,9 +606,10 @@ RUN if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
             /opt/vllm-venv/bin/python -m pip install --no-cache-dir --no-deps /opt/hsdecide-src/serving; \
         else \
             echo "INCLUDE_VLLM=0 -> installing hs-decide with its own CUDA torch"; \
+            # torch/fastapi/uvicorn live in the package's "server" extra (the vLLM
+            # path got them from the vLLM venv), so ask for that extra here.
             /opt/vllm-venv/bin/python -m pip install --no-cache-dir \
-                --extra-index-url https://download.pytorch.org/whl/cu126 \
-                /opt/hsdecide-src/serving; \
+                "/opt/hsdecide-src/serving[server]"; \
         fi \
         && /opt/vllm-venv/bin/python -c "import hindsight_decision, torch; assert torch.cuda.is_available(), 'hs-decide needs a CUDA torch'" \
         && echo "hs-decide: installed into /opt/vllm-venv"; \
