@@ -297,7 +297,6 @@ jobs:
 
       - name: Push to GitHub Container Registry
         if: ${{ !env.ACT && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.push_to_ghcr == true) }}
-        env:
         run: |
           BASE_TAG="ghcr.io/${{ github.repository }}:latest"
           DATE_TAG=$(date -u +%Y-%m-%d)
