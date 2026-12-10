@@ -29,8 +29,18 @@ VERSION="${VERSION#v}"
 # Resolve "latest" to actual version number
 if [ "$VERSION" = "latest" ]; then
     echo "=== Resolving latest llama-swap release ==="
-    VERSION=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
-        | grep '"tag_name"' | head -1 | cut -d'"' -f4 | sed 's/^v//')
+    VERSION=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
+        | grep '"tag_name"' | head -1 | cut -d'"' -f4 | sed 's/^v//') || true
+    if [ -z "$VERSION" ]; then
+        # api.github.com from a shared Actions runner IP is often 403 (the
+        # anonymous rate limit): the 2026-12-10 build died right here. The tag
+        # list needs no API and no token, and the newest release tag is the
+        # newest release.
+        echo "api.github.com did not answer; falling back to the tag list"
+        VERSION=$(git ls-remote --tags --refs "https://github.com/${REPO}.git" 2>/dev/null \
+            | sed 's|.*refs/tags/v||' | grep -E '^[0-9]+(\.[0-9]+)*$' \
+            | sort -t. -k1,1n -k2,2n -k3,3n | tail -1) || true
+    fi
     if [ -z "$VERSION" ]; then
         echo "FATAL: Could not determine latest release version" >&2
         exit 1
