@@ -337,6 +337,10 @@ ARG STRATA_BUILD_ENGINE=1
 ARG INCLUDE_INKLING=0
 ARG INCLUDE_Q4LITE=1
 ARG STRATA_BUILD_VISION=1
+# The picture reader with the CUDA kernels (the GPU reader): Strata's own release
+# packages ship it that way. The CPU-only build stays beside it, so a run config
+# can pick either (the "vision" section of the run config names the program).
+ARG STRATA_BUILD_VISION_CUDA=1
 ARG STRATA_BUILD_SPLIT=0
 COPY install-strata.sh /build/
 # INCLUDE_STRATA=0 skips the apt deps + the whole build and only creates the
@@ -345,7 +349,8 @@ RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [
         apt-get update && apt-get install -y --no-install-recommends \
             python3.12-venv unzip \
             && rm -rf /var/lib/apt/lists/* \
-            && STRATA_BUILD_VISION="${STRATA_BUILD_VISION}" STRATA_BUILD_SPLIT="${STRATA_BUILD_SPLIT}" \
+            && STRATA_BUILD_VISION="${STRATA_BUILD_VISION}" STRATA_BUILD_VISION_CUDA="${STRATA_BUILD_VISION_CUDA}" \
+               STRATA_BUILD_SPLIT="${STRATA_BUILD_SPLIT}" \
                STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE}" STRATA_BUILD_RUNTIME="${INCLUDE_STRATA_RUNTIME}" \
                STRATA_BUILD_INKLING="${INCLUDE_INKLING}" STRATA_BUILD_Q4LITE="${INCLUDE_Q4LITE}" \
                bash /build/install-strata.sh "${STRATA_COMMIT_HASH}" "${STRATA_RELEASE_TAG}"; \
@@ -678,6 +683,15 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
         else \
             echo "strata-split: not built" >> /versions.txt; \
         fi; \
+        if [ -x /opt/strata/terminal/engine/strata-vision ]; then \
+            if ldd /opt/strata/terminal/engine/strata-vision 2>/dev/null | grep -q libcublas; then \
+                echo "strata-vision: gpu (CUDA) reader, cpu-only reader beside it (/opt/strata/terminal/engine)" >> /versions.txt; \
+            else \
+                echo "strata-vision: cpu-only reader (/opt/strata/terminal/engine)" >> /versions.txt; \
+            fi; \
+        else \
+            echo "strata-vision: not built" >> /versions.txt; \
+        fi; \
     else \
         echo "strata: disabled (INCLUDE_STRATA=0)" >> /versions.txt; \
         echo "strata-inkling: disabled (INCLUDE_STRATA=0)" >> /versions.txt; \
@@ -717,6 +731,8 @@ CMD ["-config", "/etc/llama-swap/config/config.yaml", "-listen", "0.0.0.0:8080"]
 FROM runtime AS verify
 ARG INCLUDE_LLAMA=1
 ARG STRATA_BUILD_ENGINE=1
+ARG STRATA_BUILD_VISION=1
+ARG STRATA_BUILD_VISION_CUDA=1
 ARG INCLUDE_AUDIOCPP=0
 ARG INCLUDE_LLAMA_SWAP=1
 ARG INCLUDE_VLLM=1
@@ -758,6 +774,16 @@ RUN set -e; \
         fi; \
         /opt/strata/terminal/.venv/bin/python -c "import numpy, jinja2, yaml, requests, tqdm, PIL" \
             || { echo "verify: strata venv BROKEN" >&2; exit 1; }; \
+    fi; \
+    if [ "$STRATA_BUILD_VISION" = "1" ] && [ -d /opt/strata/terminal/engine ]; then \
+        test -x /opt/strata/terminal/engine/strata-vision \
+            || { echo "verify: strata-vision MISSING" >&2; exit 1; }; \
+        if [ "$STRATA_BUILD_VISION_CUDA" = "1" ]; then \
+            ldd /opt/strata/terminal/engine/strata-vision | grep -q libcublas \
+                || { echo "verify: strata-vision is not the CUDA build" >&2; exit 1; }; \
+            test -x /opt/strata/terminal/engine/strata-vision-cpu \
+                || { echo "verify: strata-vision-cpu MISSING" >&2; exit 1; }; \
+        fi; \
     fi; \
     if [ "$INCLUDE_EDGE0" = "1" ]; then \
         test -x /opt/edge0/edge0-strata/build/strata || { echo "verify: edge0 engine MISSING" >&2; exit 1; }; \

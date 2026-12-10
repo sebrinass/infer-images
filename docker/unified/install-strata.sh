@@ -10,8 +10,12 @@
 #
 # Usage: ./install-strata.sh <commit_hash_or_tag>
 # Env:   CMAKE_CUDA_ARCHITECTURES (from the image, default 86 = sm_86/A2/3060/3090)
-#        STRATA_BUILD_VISION=1 also builds the CPU image encoder (default 0: text
+#        STRATA_BUILD_VISION=1 also builds the picture reader (default 0: text
 #        only - the first-setup here runs `--vision no`)
+#        STRATA_BUILD_VISION_CUDA=1 builds that reader with the CUDA kernels
+#        (default 1: the reader Strata's own release packages ship - the same
+#        program with cuBLAS, so `--gpu` reads pictures on the card and without
+#        it on the CPU, exactly like the CPU-only build)
 #        STRATA_BUILD_SPLIT=1 also builds strata-split (2-4 cards; it never
 #        activates on a 2x A2 pair, so off by default: it only costs build time)
 #        STRATA_BUILD_INKLING=1 also builds Inkling-2-Mini's strata-inkling
@@ -36,6 +40,7 @@ STRATA_RELEASE_TAG="${2:-}"
 STRATA_REPO="https://github.com/Niko1221/Strata.git"
 STRATA_ARCH="${CMAKE_CUDA_ARCHITECTURES:-86}"
 STRATA_VISION="${STRATA_BUILD_VISION:-0}"
+STRATA_VISION_CUDA="${STRATA_BUILD_VISION_CUDA:-1}"
 STRATA_SPLIT="${STRATA_BUILD_SPLIT:-0}"
 STRATA_BUILD_INKLING="${STRATA_BUILD_INKLING:-0}"
 STRATA_BUILD_Q4LITE="${STRATA_BUILD_Q4LITE:-1}"
@@ -47,7 +52,7 @@ SRC=/src/Strata
 VENV="${SRC}/terminal/.venv"
 
 # exported: the staging heredoc below runs as a child process and reads these
-export STRATA_ARCH STRATA_VISION STRATA_SPLIT STRATA_BUILD_INKLING STRATA_BUILD_Q4LITE STRATA_BUILD_ENGINE
+export STRATA_ARCH STRATA_VISION STRATA_VISION_CUDA STRATA_SPLIT STRATA_BUILD_INKLING STRATA_BUILD_Q4LITE STRATA_BUILD_ENGINE
 
 # Never pin Strata: an empty or "latest" ref is resolved to the newest release
 # tag here, so even a direct call (or a build that forgets to pass a hash) picks
@@ -59,7 +64,7 @@ if [ -z "${STRATA_REF}" ] || [ "${STRATA_REF}" = "latest" ] || [ "${STRATA_REF}"
     echo "strata: resolved latest release -> ${STRATA_REF}"
 fi
 
-echo "=== Strata ${STRATA_REF} (arch ${STRATA_ARCH}, vision ${STRATA_VISION}, split ${STRATA_SPLIT}, inkling ${STRATA_BUILD_INKLING}, q4lite ${STRATA_BUILD_Q4LITE}) ==="
+echo "=== Strata ${STRATA_REF} (arch ${STRATA_ARCH}, vision ${STRATA_VISION}, vision-cuda ${STRATA_VISION_CUDA}, split ${STRATA_SPLIT}, inkling ${STRATA_BUILD_INKLING}, q4lite ${STRATA_BUILD_Q4LITE}) ==="
 
 # --- source (init-based fetch so a cached /src/Strata dir doesn't break clone) ---
 mkdir -p "$SRC"
@@ -92,11 +97,12 @@ NINJA_BIN="$(command -v ninja || true)"
 [ -n "$NINJA_BIN" ] || { echo "ERROR: ninja missing from the venv - requirements-build.txt changed?"; exit 1; }
 echo "--- ninja: ${NINJA_BIN} ($("$NINJA_BIN" --version 2>/dev/null || echo '?'))"
 
-if [ "$STRATA_BUILD_ENGINE" = "1" ]; then
-# --- engine: the same configure line as Strata's tools/docker/Dockerfile.src.
+# --- the GPU architectures: the engine, the picture reader and the packages are
+#     all built for the same cards.
 #     "86-real;86-virtual": machine code for sm_86 plus PTX for later cards.
-#     STRATA_PORTABLE=ON keeps the AVX2 floor: the runner CPU has AVX-512, the
-#     Unraid box's Intel ES sample only AVX2 - a native build dies with SIGILL. ---
+#     Computed here, not inside the engine block: a build that skips the engine
+#     (STRATA_BUILD_ENGINE=0, q4_lite only) still builds the reader and the
+#     packages, and they need the same list. ---
 cd "$SRC"
 real=""
 for a in $(echo "${STRATA_ARCH}" | tr ';,' '  '); do real="${real};${a}-real"; done
@@ -106,6 +112,12 @@ sm60=OFF
 for a in $(echo "${STRATA_ARCH}" | tr ';,' '  '); do
     if [ "$a" -lt 75 ]; then sm60=ON; fi
 done
+
+if [ "$STRATA_BUILD_ENGINE" = "1" ]; then
+# --- engine: the same configure line as Strata's tools/docker/Dockerfile.src.
+#     STRATA_PORTABLE=ON keeps the AVX2 floor: the runner CPU has AVX-512, the
+#     Unraid box's Intel ES sample only AVX2 - a native build dies with SIGILL. ---
+cd "$SRC"
 
 #     -DGGML_CCACHE=OFF: builder-base puts /usr/lib/ccache first on PATH, and
 #     the vendored ggml defaults GGML_CCACHE=ON, which wraps every compile in a
@@ -141,11 +153,31 @@ else
 fi
 
 if [ "$STRATA_VISION" = "1" ]; then
+    # The picture reader (Strata's own Qwen vision tower), built twice:
+    #  - build-vision: the CPU-only program. It needs no GPU runtime, so it
+    #    starts on any machine (and on a card with no room left).
+    #  - build-vision-cuda: the same program with the CUDA kernels (cuBLAS).
+    #    Strata's own release packages build it this way
+    #    (tools/packaging/build_cuda_linux.sh: -DSTRATA_VISION_CUDA=ON), and the
+    #    reader keeps the CPU path: without --gpu it sets
+    #    CUDA_VISIBLE_DEVICES=-1 and reads on the processor.
+    # The reader's architectures must cover the engine's, or it dies with
+    # "device kernel image is invalid" on a card the engine runs on (#3669).
     "$VENV/bin/cmake" -G Ninja -S terminal/tools/vision -B build-vision \
         "-DCMAKE_MAKE_PROGRAM=${NINJA_BIN}" \
         -DCMAKE_BUILD_TYPE=Release -DSTRATA_VISION_CUDA=OFF -DSTRATA_PORTABLE=ON \
         -DGGML_CCACHE=OFF
     "$VENV/bin/cmake" --build build-vision --target strata-vision -j "$(nproc)"
+    if [ "$STRATA_VISION_CUDA" = "1" ]; then
+        "$VENV/bin/cmake" -G Ninja -S terminal/tools/vision -B build-vision-cuda \
+            "-DCMAKE_MAKE_PROGRAM=${NINJA_BIN}" \
+            -DCMAKE_BUILD_TYPE=Release -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON \
+            -DGGML_CCACHE=OFF \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_SKIP_BUILD_RPATH=OFF \
+            '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
+            "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"
+        "$VENV/bin/cmake" --build build-vision-cuda --target strata-vision -j "$(nproc)"
+    fi
 fi
 
 if [ "$STRATA_BUILD_ENGINE" = "1" ] && [ "$STRATA_SPLIT" = "1" ]; then
@@ -215,8 +247,19 @@ if os.environ.get("STRATA_BUILD_ENGINE", "1") == "1":
 
 vision = "none"
 if os.environ.get("STRATA_VISION") == "1":
-    shutil.copy2(src / "build-vision" / "bin" / "strata-vision", eng / "strata-vision")
-    vision = "cpu"
+    # The reader that ships as `strata-vision` is the CUDA build (upstream's name
+    # and semantics: with --gpu it reads pictures on the card, without it on the
+    # CPU). The CPU-only build stays beside it as `strata-vision-cpu`: it needs
+    # no GPU runtime at all, so it starts where the CUDA one cannot.
+    cpu_reader = src / "build-vision" / "bin" / "strata-vision"
+    gpu_reader = src / "build-vision-cuda" / "bin" / "strata-vision"
+    if gpu_reader.exists():
+        shutil.copy2(gpu_reader, eng / "strata-vision")
+        shutil.copy2(cpu_reader, eng / "strata-vision-cpu")
+        vision = "gpu"
+    else:
+        shutil.copy2(cpu_reader, eng / "strata-vision")
+        vision = "cpu"
 
 split_note = ""
 if os.environ.get("STRATA_SPLIT") == "1":
@@ -284,6 +327,13 @@ package_component() {
     "$VENV/bin/python" "$SRC/tools/packaging/collect_libs.py" \
         --binary "$stage/$name" --search /usr/local/cuda/lib64 --out "$stage" \
         --also 'libcublasLt.so*'
+    # The reader is a CUDA program too: the libs it needs (cublas, cublasLt,
+    # cudart) have to be in the package beside it, or it starts nowhere.
+    if [ -x "$stage/strata-vision" ]; then
+        "$VENV/bin/python" "$SRC/tools/packaging/collect_libs.py" \
+            --binary "$stage/strata-vision" --search /usr/local/cuda/lib64 --out "$stage" \
+            --also 'libcublasLt.so*'
+    fi
     local package_args=(
         --src "$stage" --backend cuda --version "$version"
         --platform linux-x86_64 --variant "cuda${cudamajor}"
@@ -373,7 +423,7 @@ rm -rf "$stage_root"
 
 # --- stage the install tree (build dirs are build-time only) ---
 cd "$SRC"
-rm -rf build build-vision build-split
+rm -rf build build-vision build-vision-cuda build-split
 mkdir -p /install/strata
 cp -a "$SRC"/. /install/strata/
 

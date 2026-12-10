@@ -22,6 +22,14 @@ unless you ask for it:
   - Qwen4-35B-A3B (`INCLUDE_Q4LITE`, `--q4lite` / `--no-q4lite`) — the signed
     q4_lite package from that same release, no compile.
   `--no-strata` remains the master switch and turns all three off.
+- Strata's picture reader (`STRATA_BUILD_VISION`, `STRATA_BUILD_VISION_CUDA`):
+  two programs in `/opt/strata/terminal/engine/`. `strata-vision` is the CUDA
+  build (as in Strata's own release packages): `--gpu` reads pictures on the
+  card, without it on the CPU. `strata-vision-cpu` is the CPU-only build, which
+  needs no GPU runtime at all. The run config's "vision" section names the
+  program and the mode ("gpu": true/false), so the two can be switched at
+  runtime. The GPU reader keeps about 1.3 GB of VRAM while it reads, and the
+  server then holds that much back from the experts.
 - Inkling-2-Mini engine (opt-in, ~555 MB component) — `--inkling` /
   `--no-inkling`. Off by default after the dual-A2 EP2 build proved slower
   than Qwen for long agent sessions; it uses the same Strata checkout and is

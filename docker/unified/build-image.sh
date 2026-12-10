@@ -765,6 +765,13 @@ if ! docker run --rm --entrypoint bash \
         else
             echo "strata engine: disabled (STRATA_BUILD_ENGINE=0)"
         fi
+        if [ -x /opt/strata/terminal/engine/strata-vision ]; then
+            echo "--- picture reader ---"
+            ldd /opt/strata/terminal/engine/strata-vision | grep -E "libcublas|libcudart" || echo "strata-vision: cpu-only reader (no CUDA runtime)"
+            ls -1 /opt/strata/terminal/engine/ | grep "^strata-vision" || true
+        else
+            echo "strata-vision: not built"
+        fi
         if [ "$INCLUDE_INKLING" = "1" ]; then
             ink_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-inkling\", {\"backend\": \"cuda\"}))")
             test -x "$ink_exe"
