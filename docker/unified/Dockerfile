@@ -88,6 +88,12 @@ ARG INCLUDE_INKLING=0
 # (~20 min of CUDA). The switch stays for an offline runner or a release whose
 # feed carries no q4_lite package for this CUDA major.
 ARG INCLUDE_Q4LITE=1
+# The Ampere-tuned Strata fork (alesha-pro/Strata) as an INDEPENDENT engine
+# module: built from source for sm_86 into /opt/strata-sm86, on its own path
+# with its own terminal tree. It only ADDS an engine - upstream's q4_lite
+# package and the live Qwen4-35B-A3B entry stay exactly as they are until a
+# run config points at the fork. --no-q4lite-sm86 drops it.
+ARG INCLUDE_Q4LITE_SM86=1
 # Edge0 (edge0-strata engine + Python server) is opt-in (default 0) as of
 # 2026-11-16: the 120B pack ran ~14 tok/s on 2x A2 and lost to the 27B model on
 # quality, so the engine is out of the default image. --edge0 brings it back.
@@ -359,6 +365,34 @@ RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [
         mkdir -p /install/strata/terminal/.venv/bin; \
     fi
 
+# Build the Ampere-tuned Strata fork (alesha-pro/Strata) as an independent
+# engine module. The fork publishes no releases, so its branch head is the
+# version: every build takes the newest commit (auto-follow). It lands on its
+# own path (/opt/strata-sm86) with its own terminal tree, so it never shares
+# a component id, a version comparison or a config key with upstream Strata -
+# either can be dropped without touching the other.
+#
+# The compile is the q4_lite geometry (the same shape upstream's q4_lite
+# package carries), so the same converted GGUF pack runs on it.
+FROM builder-base AS strata-sm86-build
+ARG STRATA_SM86_REF=main
+ARG INCLUDE_Q4LITE_SM86=1
+ARG STRATA_SM86_BUILD_VISION=1
+COPY install-strata-sm86.sh /build/
+# INCLUDE_Q4LITE_SM86=0 skips the whole build and only creates the
+# placeholder path the runtime COPY needs.
+RUN --mount=type=cache,id=ccache,target=/ccache \
+    if [ "$INCLUDE_Q4LITE_SM86" = "1" ]; then \
+        apt-get update && apt-get install -y --no-install-recommends \
+            python3.12-venv \
+            && rm -rf /var/lib/apt/lists/* \
+            && STRATA_SM86_BUILD_VISION="${STRATA_SM86_BUILD_VISION}" \
+               bash /build/install-strata-sm86.sh "${STRATA_SM86_REF}"; \
+    else \
+        echo "INCLUDE_Q4LITE_SM86=0 -> skipping the sm86 fork engine"; \
+        mkdir -p /opt/strata-sm86/terminal; \
+    fi
+
 # Build Edge0: edge0-strata, the latent-MoE fork of Strata used by the Edge0
 # 145B / 120B packs, plus its Python server environment (~1 GB). Installed to
 # /opt/edge0 so it never shares a path with upstream Strata (/opt/strata).
@@ -446,6 +480,7 @@ ARG INCLUDE_STRATA=1
 ARG STRATA_BUILD_ENGINE=1
 ARG INCLUDE_INKLING=0
 ARG INCLUDE_Q4LITE=1
+ARG INCLUDE_Q4LITE_SM86=1
 ARG INCLUDE_EDGE0=0
 ARG INCLUDE_SD=0
 ARG INCLUDE_HSDECIDE=0
@@ -460,12 +495,14 @@ ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     INCLUDE_STRATA=${INCLUDE_STRATA} \
     INCLUDE_INKLING=${INCLUDE_INKLING} \
     INCLUDE_Q4LITE=${INCLUDE_Q4LITE} \
+    INCLUDE_Q4LITE_SM86=${INCLUDE_Q4LITE_SM86} \
     INCLUDE_EDGE0=${INCLUDE_EDGE0} \
     INCLUDE_SD=${INCLUDE_SD} \
     INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}
 ARG LLAMA_COMMIT_HASH=unknown
 ARG AUDIOCPP_COMMIT_HASH=unknown
 ARG STRATA_COMMIT_HASH=unknown
+ARG STRATA_SM86_REF=main
 ARG EDGE0_COMMIT_HASH=main
 ARG SD_COMMIT_HASH=master
 ARG RUN_UID=0
@@ -588,6 +625,14 @@ RUN mkdir -p /usr/local/cuda/include && \
 COPY --from=strata-build /install/strata /opt/strata
 COPY strata-first-setup.sh /opt/strata/first-setup.sh
 
+# Copy the Ampere-tuned Strata fork: its own path, its own terminal tree, its
+# own engine, plus a launcher and a run-config template. Upstream's q4_lite
+# package and the live model entry are untouched by it - a run config points
+# at the fork only when it is wanted.
+COPY --from=strata-sm86-build /opt/strata-sm86 /opt/strata-sm86
+COPY strata-sm86-run /opt/strata-sm86/run
+COPY strata-sm86-qwen4.json /opt/strata-sm86/configs/strata-qwen4-35b-a3b-sm86.json
+
 # Copy Edge0 (edge0-strata engine + server venv + model templates) and its
 # launcher. The launcher fills the template's ${...} placeholders and starts
 # serve/server.py; it exists because edge0-infer (the C++ front-end) accepts
@@ -631,7 +676,7 @@ RUN if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
         echo "INCLUDE_HSDECIDE=0 -> hs-decide not installed"; \
     fi
 
-RUN chmod +x /opt/strata/first-setup.sh /opt/edge0/run && ldconfig
+RUN chmod +x /opt/strata/first-setup.sh /opt/edge0/run /opt/strata-sm86/run && ldconfig
 ENV STRATA_COMPONENTS_DIR=/opt/strata/components
 ENV PATH="/opt/strata/terminal/.venv/bin:/opt/strata/terminal/bin:${PATH}"
 
@@ -696,6 +741,11 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
         echo "strata: disabled (INCLUDE_STRATA=0)" >> /versions.txt; \
         echo "strata-inkling: disabled (INCLUDE_STRATA=0)" >> /versions.txt; \
     fi && \
+    if [ "$INCLUDE_Q4LITE_SM86" = "1" ]; then \
+        echo "strata-sm86: ${STRATA_SM86_REF} (q4_lite engine, sm_86, /opt/strata-sm86)" >> /versions.txt; \
+    else \
+        echo "strata-sm86: disabled (INCLUDE_Q4LITE_SM86=0)" >> /versions.txt; \
+    fi && \
     if [ "$INCLUDE_EDGE0" = "1" ]; then \
         echo "edge0: ${EDGE0_COMMIT_HASH} (engine arch ${CMAKE_CUDA_ARCHITECTURES:-86})" >> /versions.txt; \
     else \
@@ -714,7 +764,7 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     echo "build_timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> /versions.txt
 
 RUN mkdir -p /models && chown ${RUN_UID}:${RUN_UID} /models && \
-    chmod -R a+rX /opt/vllm-venv /opt/sglang-venv /opt/strata /opt/edge0
+    chmod -R a+rX /opt/vllm-venv /opt/sglang-venv /opt/strata /opt/edge0 /opt/strata-sm86
 WORKDIR /models
 USER ${RUN_UID}
 ENTRYPOINT ["llama-swap"]
@@ -738,6 +788,7 @@ ARG INCLUDE_LLAMA_SWAP=1
 ARG INCLUDE_VLLM=1
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_INKLING=0
+ARG INCLUDE_Q4LITE_SM86=1
 ARG INCLUDE_EDGE0=0
 ARG INCLUDE_HSDECIDE=0
 RUN set -e; \
@@ -784,6 +835,18 @@ RUN set -e; \
             test -x /opt/strata/terminal/engine/strata-vision-cpu \
                 || { echo "verify: strata-vision-cpu MISSING" >&2; exit 1; }; \
         fi; \
+    fi; \
+    if [ "$INCLUDE_Q4LITE_SM86" = "1" ]; then \
+        test -x /opt/strata-sm86/terminal/engine/strata || { echo "verify: sm86 engine MISSING" >&2; exit 1; }; \
+        sm_geo=$(/opt/strata-sm86/terminal/engine/strata --geometry 2>/dev/null | head -n 1); \
+        [ "$sm_geo" = "q4_lite" ] || { echo "verify: sm86 engine geometry is $sm_geo, not q4_lite" >&2; exit 1; }; \
+        if ldd /opt/strata-sm86/terminal/engine/strata 2>/dev/null | grep -q "not found"; then \
+            echo "verify: sm86 engine has unresolved libraries" >&2; \
+            ldd /opt/strata-sm86/terminal/engine/strata >&2; exit 1; \
+        fi; \
+        /opt/strata-sm86/terminal/.venv/bin/python -c "import numpy, jinja2, yaml, requests, tqdm, PIL" \
+            || { echo "verify: sm86 venv BROKEN" >&2; exit 1; }; \
+        test -x /opt/strata-sm86/run || { echo "verify: sm86 launcher MISSING" >&2; exit 1; }; \
     fi; \
     if [ "$INCLUDE_EDGE0" = "1" ]; then \
         test -x /opt/edge0/edge0-strata/build/strata || { echo "verify: edge0 engine MISSING" >&2; exit 1; }; \

@@ -76,3 +76,43 @@ At build time the baked-in config has the entries of disabled components
 commented out automatically (matched by what the entry's cmd invokes, not by
 its name), so the image config never references a binary that was left out.
 A bind-mounted config is NOT touched — keep it in sync manually.
+
+## The sm86 Strata fork (independent engine module)
+
+`INCLUDE_Q4LITE_SM86` (default **on**) adds a second, independent Strata
+engine to the image: `alesha-pro/Strata`, the Ampere-tuned fork of
+Niko1221/Strata, built here from source for sm_86 (the RTX 3090 / Tesla A2
+class this box runs).
+
+| path | what |
+|---|---|
+| `/opt/strata` | upstream Strata (q4_lite engine = the signed release package) |
+| `/opt/strata-sm86` | the fork: its own engine, its own terminal tree, its own venv |
+
+The two never share a path, a component id or a config key, so the fork is
+purely additive: the live Qwen4-35B-A3B entry keeps using upstream's package
+until a run config points at the fork. `--no-q4lite-sm86` (or
+`INCLUDE_Q4LITE_SM86=0`) drops it again.
+
+The fork publishes no releases, so its branch head is the version: every build
+(push, the 3-day cron, a manual run) takes the newest commit - the module
+follows upstream automatically. `STRATA_SM86_REF` pins it to a commit when a
+build must be reproducible.
+
+What the fork brings that upstream does not have: CUDA kernels hand-tuned for
+sm_86, the q4_opt decode/prefill speed-ups in the q4_lite geometry, native
+GSQ-RCO (IQ2/IQ3) expert kernels, the wide lookup windows (`--lookup-max-t`)
+and the runtime control vectors.
+
+Using it:
+
+1. copy the shipped template to the model dir and adjust the paths
+   (`/opt/strata-sm86/configs/strata-qwen4-35b-a3b-sm86.json`),
+2. point a llama-swap entry at `/opt/strata-sm86/run <that config>`
+   (llama-swap sets `PORT`; the launcher passes it to the fork's server).
+
+The run config's flags are the fork's own vocabulary (its engine refuses
+flags it does not know): `--pack`, `--native`, `--expert-cache <n>`,
+`--draft dflash2`, `--lookup-max-t 64`, `--prefill 512`. The upstream
+config's `--native-dense-gguf` / `--kv-resident` are NOT accepted by the
+fork's engine.

@@ -1,0 +1,21 @@
+#!/bin/sh
+# Start the Ampere-tuned Strata fork's server (the sm86 module).
+#
+#   /opt/strata-sm86/run <run-config.json>
+#
+# The fork ships its own terminal tree (serve + strata_control + tools + data)
+# and its own venv, so it never mixes with upstream Strata in /opt/strata.
+# llama-swap sets $PORT; without it the config's own port is used.
+#
+# Env:
+#   PORT      port to listen on (llama-swap sets it)
+#   SM86_GPU  cards for the engine, e.g. "0,1" (default: every visible card)
+set -e
+ROOT=/opt/strata-sm86
+CONFIG="${1:-/config/strata/strata-qwen4-sm86.json}"
+[ -f "$CONFIG" ] || { echo "strata-sm86-run: no run config at $CONFIG" >&2; exit 1; }
+cd "$ROOT/terminal"
+set -- "$ROOT/terminal/.venv/bin/python" -m serve.server --engine strata --config "$CONFIG"
+[ -n "${PORT:-}" ] && set -- "$@" --port "$PORT"
+[ -n "${SM86_GPU:-}" ] && set -- "$@" --gpu "$SM86_GPU"
+exec "$@"

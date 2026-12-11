@@ -44,6 +44,10 @@ INCLUDE_INKLING="${INCLUDE_INKLING:-0}"
 # Strata build already resolves (no second geometry compile). --no-q4lite for an
 # offline runner or a release whose feed has no q4_lite package for the CUDA major.
 INCLUDE_Q4LITE="${INCLUDE_Q4LITE:-1}"
+# The Ampere-tuned Strata fork (alesha-pro/Strata) as an independent engine
+# module: its own path (/opt/strata-sm86), its own terminal tree, its own
+# component - the upstream q4_lite package is untouched by it.
+INCLUDE_Q4LITE_SM86="${INCLUDE_Q4LITE_SM86:-1}"
 INCLUDE_STRATA_RUNTIME="${INCLUDE_STRATA_RUNTIME:-1}"
 STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE:-1}"
 # Edge0 (edge0-strata, the latent-MoE fork used by the 145B / 120B packs).
@@ -117,6 +121,12 @@ for arg in "$@"; do
         --no-q4lite)
             INCLUDE_Q4LITE=0
             ;;
+        --q4lite-sm86)
+            INCLUDE_Q4LITE_SM86=1
+            ;;
+        --no-q4lite-sm86)
+            INCLUDE_Q4LITE_SM86=0
+            ;;
         --strata-engine)
             STRATA_BUILD_ENGINE=1
             ;;
@@ -163,6 +173,8 @@ for arg in "$@"; do
             echo "  --no-inkling     Skip Inkling-2-Mini (already the default)"
             echo "  --q4lite         Include Qwen4-35B-A3B's q4_lite engine (already the default)"
             echo "  --no-q4lite      Skip Qwen4-35B-A3B's q4_lite engine (requires Strata)"
+            echo "  --q4lite-sm86     Include the Ampere-tuned Strata fork's q4_lite engine (already the default)"
+            echo "  --no-q4lite-sm86  Skip that fork (everything else stays as it is)"
             echo "  --edge0          Opt IN to the Edge0 145B/120B engine (~1 GB; off by default)"
             echo "  --no-edge0       Skip the Edge0 engine + venv (~1 GB; already the default)"
             echo "  --vllm-omni      Opt IN to vLLM-Omni (version auto-aligned to the vLLM line)"
@@ -447,6 +459,20 @@ else
     fi
 fi
 
+# Resolve the Ampere-tuned Strata fork's ref. The fork publishes no releases,
+# so its branch head IS the version: every build (manual, push, and the 3-day
+# cron) takes the newest commit - that is the auto-follow. Pin STRATA_SM86_REF
+# to a commit when a build must be reproducible.
+SM86_REPO="https://github.com/alesha-pro/Strata.git"
+STRATA_SM86_REF="${STRATA_SM86_REF:-main}"
+if [[ "$INCLUDE_Q4LITE_SM86" != "1" ]]; then
+    echo "strata-sm86: skipped (INCLUDE_Q4LITE_SM86=0)"
+    STRATA_SM86_HASH="disabled"
+else
+    STRATA_SM86_HASH=$(resolve_ref "${SM86_REPO}" "${STRATA_SM86_REF}") || exit 1
+    echo "strata-sm86: ${STRATA_SM86_REF} -> ${STRATA_SM86_HASH}"
+fi
+
 # Resolve the Edge0 ref. Default: HEAD of the repository (the project ships
 # nearly every day and the models, not the engine, are what a release pins).
 # Pin EDGE0_REF to a commit when a build must be reproducible - a bad HEAD
@@ -567,6 +593,7 @@ for pair in "llama.cpp:${INCLUDE_LLAMA}" \
             "Strata engine:${STRATA_BUILD_ENGINE}" \
             "Inkling-2-Mini:${INCLUDE_INKLING}" \
             "Qwen4-35B-A3B:${INCLUDE_Q4LITE}" \
+            "Qwen4-35B-A3B sm86 fork:${INCLUDE_Q4LITE_SM86}" \
             "Edge0:${INCLUDE_EDGE0}" \
             "stable-diffusion.cpp:${INCLUDE_SD}" \
             "hs-decide:${INCLUDE_HSDECIDE}"; do
@@ -603,7 +630,9 @@ BUILD_ARGS=(
     --build-arg "INCLUDE_STRATA_RUNTIME=${INCLUDE_STRATA_RUNTIME}"
     --build-arg "STRATA_BUILD_ENGINE=${STRATA_BUILD_ENGINE}"
     --build-arg "INCLUDE_INKLING=${INCLUDE_INKLING}"
-    --build-arg "INCLUDE_Q4LITE=${INCLUDE_Q4LITE}"
+    --build-arg "INCLUDE_Q4LITE=${INCLUDE_Q4LITE}" \
+    --build-arg "STRATA_SM86_REF=${STRATA_SM86_HASH}"
+    --build-arg "INCLUDE_Q4LITE_SM86=${INCLUDE_Q4LITE_SM86}"
     --build-arg "INCLUDE_EDGE0=${INCLUDE_EDGE0}"
     --build-arg "INCLUDE_SD=${INCLUDE_SD}"
     --build-arg "INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}"
@@ -694,7 +723,7 @@ if ! docker run --rm --entrypoint bash \
     -e INCLUDE_VLLM="$INCLUDE_VLLM" -e INCLUDE_VLLM_OMNI="$INCLUDE_VLLM_OMNI" -e INCLUDE_VLLM_GGUF="$INCLUDE_VLLM_GGUF" \
     -e INCLUDE_SGLANG="$INCLUDE_SGLANG" -e INCLUDE_STRATA="$INCLUDE_STRATA" -e INCLUDE_INKLING="$INCLUDE_INKLING" \
     -e INCLUDE_STRATA_RUNTIME="$INCLUDE_STRATA_RUNTIME" -e STRATA_BUILD_ENGINE="$STRATA_BUILD_ENGINE" \
-    -e INCLUDE_Q4LITE="$INCLUDE_Q4LITE" \
+    -e INCLUDE_Q4LITE="$INCLUDE_Q4LITE" -e INCLUDE_Q4LITE_SM86="$INCLUDE_Q4LITE_SM86" \
     -e INCLUDE_EDGE0="$INCLUDE_EDGE0" \
     "${DOCKER_IMAGE_TAG}" -c '
     set -e
@@ -794,6 +823,16 @@ if ! docker run --rm --entrypoint bash \
     else
         echo "strata: disabled (INCLUDE_STRATA=0)"
     fi
+    echo "--- strata sm86 fork ---"
+    if [ "$INCLUDE_Q4LITE_SM86" = "1" ]; then
+        test -x /opt/strata-sm86/terminal/engine/strata
+        echo "sm86 geometry: $(/opt/strata-sm86/terminal/engine/strata --geometry 2>/dev/null | head -1)"
+        ls -1 /opt/strata-sm86/terminal/engine/
+        /opt/strata-sm86/terminal/.venv/bin/python -c "import numpy, jinja2, yaml, requests, tqdm, PIL" && echo "strata-sm86 venv ok"
+        test -x /opt/strata-sm86/run && echo "sm86 launcher present"
+    else
+        echo "strata-sm86: disabled (INCLUDE_Q4LITE_SM86=0)"
+    fi
     echo "--- edge0 ---"
     if [ "$INCLUDE_EDGE0" = "1" ]; then
         test -x /opt/edge0/edge0-strata/build/strata && echo "edge0 engine present"
@@ -836,6 +875,7 @@ echo "  llama.cpp:            ${LLAMA_HASH}"
 echo "  audio.cpp:            ${AUDIOCPP_HASH}"
 echo "  llama-swap:           $(docker run --rm --entrypoint cat "${DOCKER_IMAGE_TAG}" /versions.txt | grep llama-swap | cut -d' ' -f2-)"
 echo "  strata:               $(docker run --rm --entrypoint cat "${DOCKER_IMAGE_TAG}" /versions.txt | grep '^strata:' | cut -d' ' -f2-)"
+echo "  strata-sm86:          $(docker run --rm --entrypoint cat "${DOCKER_IMAGE_TAG}" /versions.txt | grep '^strata-sm86:' | cut -d' ' -f2-)"
 echo "  edge0:                $(docker run --rm --entrypoint cat "${DOCKER_IMAGE_TAG}" /versions.txt | grep '^edge0:' | cut -d' ' -f2-)"
 echo ""
 echo "Run with:"

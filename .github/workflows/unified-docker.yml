@@ -94,6 +94,15 @@ on:
         type: boolean
         required: false
         default: true
+      include_q4lite_sm86:
+        description: "Include the Ampere-tuned Strata fork's q4_lite engine (independent module on its own path)"
+        type: boolean
+        required: false
+        default: true
+      strata_sm86_ref:
+        description: "Strata sm86 fork ref: branch (main), tag or commit"
+        required: false
+        default: "main"
       include_edge0:
         description: "Opt in to Edge0 (145B/120B latent-MoE engine) - off by default"
         type: boolean
@@ -231,6 +240,9 @@ jobs:
           # On push/schedule the inputs are empty, so the default channel
           # (nightly) applies. strata_ref pins Strata explicitly.
           STRATA_REF: ${{ inputs.strata_ref || (inputs.channel == 'stable' && 'latest' || 'main') }}
+          # The Ampere-tuned Strata fork: its branch head is the version (it
+          # publishes no releases), so a build always takes the newest commit.
+          STRATA_SM86_REF: ${{ inputs.strata_sm86_ref || 'main' }}
           VLLM_NIGHTLY: ${{ inputs.channel == 'stable' && '0' || '1' }}
           EDGE0_REF: ${{ inputs.edge0_ref || 'latest' }}
           # Authenticate the api.github.com release lookups in
@@ -268,6 +280,10 @@ jobs:
           # Qwen4-35B-A3B's q4_lite engine is ON for push/schedule builds like the
           # rest of the default set; INCLUDE_STRATA=0 forces it off in the Dockerfile.
           INCLUDE_Q4LITE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_q4lite == true) && '1' || '0' }}
+          # The sm86 fork engine is ON for push/schedule builds like the rest
+          # of the default set: it only ADDS an engine on its own path, the
+          # live Qwen4-35B-A3B entry keeps using upstream's package.
+          INCLUDE_Q4LITE_SM86: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_q4lite_sm86 == true) && '1' || '0' }}
           # Edge0 is opt-in as of 2026-11-16 (the 120B pack lost to the 27B
           # model on quality at ~14 tok/s): only an explicit `true` on a manual
           # run enables it, push/schedule builds leave it out.
