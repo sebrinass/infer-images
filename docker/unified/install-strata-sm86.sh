@@ -47,6 +47,7 @@ RUNTIME_VENV="${SM86_OUT}/terminal/.venv"
 
 # exported: the staging heredoc below runs as a child process and reads these
 export STRATA_SM86_SRC="${SM86_SRC}"
+export STRATA_SM86_OUT="${SM86_OUT}"
 export STRATA_SM86_VISION="${SM86_VISION}"
 
 echo "=== Strata sm86 fork ${SM86_REF} (arch ${SM86_ARCH}, window ${SM86_WINDOW}, vision ${SM86_VISION}) ==="
@@ -189,6 +190,9 @@ import ast, hashlib, json, os, pathlib, re
 src = pathlib.Path(os.environ["STRATA_SM86_SRC"])
 terminal = src / "terminal"
 engine = src / "engine"
+# the BUILD.json belongs to the STAGED tree (the runtime reads it beside the
+# program), not to the source tree it was built from
+eng_dir = pathlib.Path(os.environ["STRATA_SM86_OUT"]) / "terminal" / "engine"
 archs = [int(a.split("-")[0]) for a in os.environ.get("CMAKE_CUDA_ARCHITECTURES", "86").split(";")
          if a.split("-")[0].isdigit()]
 
@@ -226,8 +230,8 @@ if version == "0":
     raise SystemExit("engine/CMakeLists.txt carries no project(strata VERSION x.y.z): cannot stamp BUILD.json")
 
 vision = "none"
-if (terminal / "engine" / "strata-vision").exists():
-    vision = "gpu" if (terminal / "engine" / "strata-vision-cpu").exists() else "cpu"
+if (eng_dir / "strata-vision").exists():
+    vision = "gpu" if (eng_dir / "strata-vision-cpu").exists() else "cpu"
 
 meta = {
     "source": "local",
@@ -238,8 +242,8 @@ meta = {
     "src": source_hash(consts["ENGINE_SOURCES"]),
     "vision_src": source_hash(consts["VISION_SOURCES"]) if vision != "none" else None,
 }
-(terminal / "engine" / "BUILD.json").write_text(json.dumps(meta, indent=1))
-print(f"sm86 engine staged: {terminal / 'engine' / 'strata'} (version {version}, archs {archs}, vision {vision})")
+(eng_dir / "BUILD.json").write_text(json.dumps(meta, indent=1))
+print(f"sm86 engine staged: {eng_dir / 'strata'} (version {version}, archs {archs}, vision {vision})")
 PYEOF
 
 # --- the engine must name its shape: it refuses a GGUF of another geometry ---
