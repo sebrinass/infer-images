@@ -99,10 +99,6 @@ on:
         type: boolean
         required: false
         default: true
-      strata_sm86_ref:
-        description: "Strata sm86 fork ref: branch (main), tag or commit"
-        required: false
-        default: "main"
       include_edge0:
         description: "Opt in to Edge0 (145B/120B latent-MoE engine) - off by default"
         type: boolean
@@ -242,7 +238,10 @@ jobs:
           STRATA_REF: ${{ inputs.strata_ref || (inputs.channel == 'stable' && 'latest' || 'main') }}
           # The Ampere-tuned Strata fork: its branch head is the version (it
           # publishes no releases), so a build always takes the newest commit.
-          STRATA_SM86_REF: ${{ inputs.strata_sm86_ref || 'main' }}
+          # No workflow_dispatch input for it: GitHub allows 25 inputs per
+          # workflow and this file already uses all 25. Pin it by editing this
+          # line, or build locally with STRATA_SM86_REF=<commit>.
+          STRATA_SM86_REF: "main"
           VLLM_NIGHTLY: ${{ inputs.channel == 'stable' && '0' || '1' }}
           EDGE0_REF: ${{ inputs.edge0_ref || 'latest' }}
           # Authenticate the api.github.com release lookups in
