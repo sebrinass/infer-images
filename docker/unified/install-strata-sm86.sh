@@ -20,6 +20,7 @@
 #   terminal/engine/strata-vision   the picture reader (CUDA) + the CPU one
 #   terminal/serve, terminal/tools  the fork's own server + model-prep tools
 #   terminal/data                   draft vocabularies and profiles
+#   terminal/.venv                  the fork's own Python environment
 #   engine/                         the sources (a rebuild inside the container
 #                                   needs them; BUILD.json says source=local)
 #
@@ -38,7 +39,11 @@ SM86_VISION="${STRATA_SM86_BUILD_VISION:-1}"
 SM86_WINDOW="${STRATA_SM86_WINDOW_MAX_T:-64}"
 SM86_SRC=/src/StrataSM86
 SM86_OUT=/opt/strata-sm86
-VENV="${SM86_OUT}/terminal/.venv"
+# The BUILD environment lives in the source tree and dies with it; the RUNTIME
+# one is created at its final path after the tree is staged (so its console
+# scripts already point at /opt/strata-sm86).
+BUILD_VENV="${SM86_SRC}/terminal/.venv"
+RUNTIME_VENV="${SM86_OUT}/terminal/.venv"
 
 # exported: the staging heredoc below runs as a child process and reads these
 export STRATA_SM86_SRC="${SM86_SRC}"
@@ -58,17 +63,19 @@ git checkout -f FETCH_HEAD
 # The image needs the sources, not their history.
 rm -rf "${SM86_SRC}/.git"
 
-# --- the server's venv + the build tools (cmake/ninja come from
-#     requirements-build.txt: a pip build needs no system cmake) ---
-python3 -m venv "$VENV"
-"$VENV/bin/pip" install --no-cache-dir --upgrade pip
-"$VENV/bin/pip" install --no-cache-dir \
+# --- the build environment: the server's requirements plus the build tools
+#     (cmake/ninja come from requirements-build.txt: a pip build needs no
+#     system cmake). It lives in the source tree - the runtime environment is
+#     made at its final path after the tree is staged. ---
+python3 -m venv "$BUILD_VENV"
+"$BUILD_VENV/bin/pip" install --no-cache-dir --upgrade pip
+"$BUILD_VENV/bin/pip" install --no-cache-dir \
     -r "${SM86_SRC}/terminal/requirements.txt" \
     -r "${SM86_SRC}/terminal/requirements-build.txt"
 
 # cmake is called by absolute path below, but it looks for its generator
-# (-G Ninja) on PATH - and pip's ninja lands in $VENV/bin, not in /usr/bin.
-export PATH="$VENV/bin:$PATH"
+# (-G Ninja) on PATH - and pip's ninja lands in the venv's bin, not /usr/bin.
+export PATH="$BUILD_VENV/bin:$PATH"
 NINJA_BIN="$(command -v ninja || true)"
 [ -n "$NINJA_BIN" ] || { echo "ERROR: ninja missing from the venv - requirements-build.txt changed?"; exit 1; }
 
@@ -97,7 +104,7 @@ last=$(echo "${SM86_ARCH}" | tr ';,' '  ' | awk '{print $NF}')
 #     STRATA_PORTABLE=ON keeps the AVX2 floor: the runner CPU has AVX-512, the
 #     Unraid box's Intel ES sample only AVX2 - a native build dies with
 #     SIGILL. ---
-"$VENV/bin/cmake" -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
+"$BUILD_VENV/bin/cmake" -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
     "-DCMAKE_MAKE_PROGRAM=${NINJA_BIN}" \
     -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
     -DSTRATA_GEOMETRY=q4_lite -DSTRATA_WINDOW_MAX_T="${SM86_WINDOW}" \
@@ -106,40 +113,49 @@ last=$(echo "${SM86_ARCH}" | tr ';,' '  ' | awk '{print $NF}')
     -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_SKIP_BUILD_RPATH=OFF \
     '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
     "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"
-"$VENV/bin/cmake" --build build --target strata -j "$(nproc)"
+"$BUILD_VENV/bin/cmake" --build build --target strata -j "$(nproc)"
 
 # --- the picture reader, twice: the CPU-only program and the CUDA one (the
 #     reader keeps the CPU path: without --gpu it sets CUDA_VISIBLE_DEVICES=-1
 #     and reads on the processor). The reader's architectures must cover the
 #     engine's, or it dies with "device kernel image is invalid". ---
 if [ "$SM86_VISION" = "1" ] && [ -d "${SM86_SRC}/terminal/tools/vision" ]; then
-    "$VENV/bin/cmake" -G Ninja -S terminal/tools/vision -B build-vision \
+    "$BUILD_VENV/bin/cmake" -G Ninja -S terminal/tools/vision -B build-vision \
         "-DCMAKE_MAKE_PROGRAM=${NINJA_BIN}" \
         -DCMAKE_BUILD_TYPE=Release -DSTRATA_VISION_CUDA=OFF -DSTRATA_PORTABLE=ON \
         -DGGML_CCACHE=OFF
-    "$VENV/bin/cmake" --build build-vision --target strata-vision -j "$(nproc)"
-    "$VENV/bin/cmake" -G Ninja -S terminal/tools/vision -B build-vision-cuda \
+    "$BUILD_VENV/bin/cmake" --build build-vision --target strata-vision -j "$(nproc)"
+    "$BUILD_VENV/bin/cmake" -G Ninja -S terminal/tools/vision -B build-vision-cuda \
         "-DCMAKE_MAKE_PROGRAM=${NINJA_BIN}" \
         -DCMAKE_BUILD_TYPE=Release -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON \
         -DGGML_CCACHE=OFF \
         -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_SKIP_BUILD_RPATH=OFF \
         '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
         "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"
-    "$VENV/bin/cmake" --build build-vision-cuda --target strata-vision -j "$(nproc)"
+    "$BUILD_VENV/bin/cmake" --build build-vision-cuda --target strata-vision -j "$(nproc)"
 elif [ "$SM86_VISION" = "1" ]; then
     echo "WARN: the fork ships no terminal/tools/vision - the reader stays off (text inference is unaffected)" >&2
 fi
 
-# --- stage the tree at the path the runtime uses. The venv was created in
-#     place, so its console scripts already point at /opt/strata-sm86. ---
+# --- stage the tree at the path the runtime uses. The build venv is build-time
+#     only and never reaches the image; the runtime venv is made below, at its
+#     final path, so its console scripts point at /opt/strata-sm86. ---
 cd "$SM86_SRC"
 rm -rf "${SM86_OUT}/engine" "${SM86_OUT}/terminal"
 mkdir -p "${SM86_OUT}"
 cp -a "${SM86_SRC}/engine" "${SM86_OUT}/engine"
 cp -a "${SM86_SRC}/terminal" "${SM86_OUT}/terminal"
-# The build dirs are build-time only.
-rm -rf "${SM86_OUT}/terminal/__pycache__"
+rm -rf "${SM86_OUT}/terminal/.venv"
 find "${SM86_OUT}/terminal" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+
+# --- the runtime environment: the fork's own requirements, plus the build
+#     tools so a rebuild inside the container can still work (BUILD.json says
+#     source=local and its hash matches, so no rebuild is expected). ---
+python3 -m venv "$RUNTIME_VENV"
+"$RUNTIME_VENV/bin/pip" install --no-cache-dir --upgrade pip
+"$RUNTIME_VENV/bin/pip" install --no-cache-dir \
+    -r "${SM86_OUT}/terminal/requirements.txt" \
+    -r "${SM86_OUT}/terminal/requirements-build.txt"
 
 # --- stage the built programs beside the terminal, and write the BUILD.json
 #     the runtime checks (source "local" + the source hash == no recompile at
@@ -167,7 +183,7 @@ if [ "$SM86_VISION" = "1" ] && [ -f "${SM86_SRC}/build-vision/bin/strata-vision"
     fi
 fi
 
-"$VENV/bin/python" - <<'PYEOF'
+"$RUNTIME_VENV/bin/python" - <<'PYEOF'
 import ast, hashlib, json, os, pathlib, re
 
 src = pathlib.Path(os.environ["STRATA_SM86_SRC"])
@@ -226,18 +242,13 @@ meta = {
 print(f"sm86 engine staged: {terminal / 'engine' / 'strata'} (version {version}, archs {archs}, vision {vision})")
 PYEOF
 
-# --- the picture reader needs the CUDA libs beside it when the image does not
-#     carry them on LD_LIBRARY_PATH. The runtime image has them in
-#     /usr/local/cuda/lib64, so nothing is copied here; collect them only if
-#     that ever changes. ---
-
 # --- the engine must name its shape: it refuses a GGUF of another geometry ---
 geometry="$("${SM86_OUT}/terminal/engine/strata" --geometry 2>/dev/null | head -n 1)"
 [ "$geometry" = "q4_lite" ] || {
-    echo "ERROR: the engine says --geometry '${geometry}', not 'q4_lite'" >&2
+    echo "ERROR: the engine says --geometry '$geometry', not 'q4_lite'" >&2
     exit 1
 }
-echo "sm86 engine: geometry ${geometry}, version $(python3 -c "import json;print(json.load(open('${SM86_OUT}/terminal/engine/BUILD.json'))['version'])")"
+echo "sm86 engine: geometry $geometry, version $(python3 -c "import json;print(json.load(open('${SM86_OUT}/terminal/engine/BUILD.json'))['version'])")"
 
 echo "=== Strata sm86 fork build complete ==="
 ls -la "${SM86_OUT}/terminal/engine/"
