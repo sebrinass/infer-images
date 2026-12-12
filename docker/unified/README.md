@@ -79,7 +79,12 @@ A bind-mounted config is NOT touched — keep it in sync manually.
 
 ## The sm86 Strata fork (independent engine module)
 
-`INCLUDE_Q4LITE_SM86` (default **on**) adds a second, independent Strata
+**Status (2026-12-12): retired on this box.** The fork showed no decode-speed
+gain over upstream's q4_lite engine (GSQ on the fork ~41 tok/s vs IQ4_XS on
+upstream ~47, Q8 on upstream ~33), and the model it existed for was dropped, so
+the module is opt-in only now.
+
+`INCLUDE_Q4LITE_SM86` (default **off** since 2026-12-12) adds a second, independent Strata
 engine to the image: `alesha-pro/Strata`, the Ampere-tuned fork of
 Niko1221/Strata, built here from source for sm_86 (the RTX 3090 / Tesla A2
 class this box runs).

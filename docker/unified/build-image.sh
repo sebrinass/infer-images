@@ -47,7 +47,8 @@ INCLUDE_Q4LITE="${INCLUDE_Q4LITE:-1}"
 # The Ampere-tuned Strata fork (alesha-pro/Strata) as an independent engine
 # module: its own path (/opt/strata-sm86), its own terminal tree, its own
 # component - the upstream q4_lite package is untouched by it.
-INCLUDE_Q4LITE_SM86="${INCLUDE_Q4LITE_SM86:-1}"
+# Opt-in as of 2026-12-12: it showed no decode-speed gain on 2x A2 here.
+INCLUDE_Q4LITE_SM86="${INCLUDE_Q4LITE_SM86:-0}"
 INCLUDE_STRATA_RUNTIME="${INCLUDE_STRATA_RUNTIME:-1}"
 STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE:-1}"
 # Edge0 (edge0-strata, the latent-MoE fork used by the 145B / 120B packs).
@@ -173,7 +174,7 @@ for arg in "$@"; do
             echo "  --no-inkling     Skip Inkling-2-Mini (already the default)"
             echo "  --q4lite         Include Qwen4-35B-A3B's q4_lite engine (already the default)"
             echo "  --no-q4lite      Skip Qwen4-35B-A3B's q4_lite engine (requires Strata)"
-            echo "  --q4lite-sm86     Include the Ampere-tuned Strata fork's q4_lite engine (already the default)"
+            echo "  --q4lite-sm86     Include the Ampere-tuned Strata fork's q4_lite engine (opt-in; off by default)"
             echo "  --no-q4lite-sm86  Skip that fork (everything else stays as it is)"
             echo "  --edge0          Opt IN to the Edge0 145B/120B engine (~1 GB; off by default)"
             echo "  --no-edge0       Skip the Edge0 engine + venv (~1 GB; already the default)"

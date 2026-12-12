@@ -93,7 +93,9 @@ ARG INCLUDE_Q4LITE=1
 # with its own terminal tree. It only ADDS an engine - upstream's q4_lite
 # package and the live Qwen4-35B-A3B entry stay exactly as they are until a
 # run config points at the fork. --no-q4lite-sm86 drops it.
-ARG INCLUDE_Q4LITE_SM86=1
+# Opt-in as of 2026-12-12: the fork showed no speed gain on this box, so the
+# default image leaves it out.
+ARG INCLUDE_Q4LITE_SM86=0
 # Edge0 (edge0-strata engine + Python server) is opt-in (default 0) as of
 # 2026-11-16: the 120B pack ran ~14 tok/s on 2x A2 and lost to the 27B model on
 # quality, so the engine is out of the default image. --edge0 brings it back.
@@ -376,7 +378,7 @@ RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [
 # package carries), so the same converted GGUF pack runs on it.
 FROM builder-base AS strata-sm86-build
 ARG STRATA_SM86_REF=main
-ARG INCLUDE_Q4LITE_SM86=1
+ARG INCLUDE_Q4LITE_SM86=0
 ARG STRATA_SM86_BUILD_VISION=1
 COPY install-strata-sm86.sh /build/
 # INCLUDE_Q4LITE_SM86=0 skips the whole build and only creates the
@@ -480,7 +482,7 @@ ARG INCLUDE_STRATA=1
 ARG STRATA_BUILD_ENGINE=1
 ARG INCLUDE_INKLING=0
 ARG INCLUDE_Q4LITE=1
-ARG INCLUDE_Q4LITE_SM86=1
+ARG INCLUDE_Q4LITE_SM86=0
 ARG INCLUDE_EDGE0=0
 ARG INCLUDE_SD=0
 ARG INCLUDE_HSDECIDE=0
@@ -788,7 +790,7 @@ ARG INCLUDE_LLAMA_SWAP=1
 ARG INCLUDE_VLLM=1
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_INKLING=0
-ARG INCLUDE_Q4LITE_SM86=1
+ARG INCLUDE_Q4LITE_SM86=0
 ARG INCLUDE_EDGE0=0
 ARG INCLUDE_HSDECIDE=0
 RUN set -e; \
