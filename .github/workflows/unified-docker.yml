@@ -156,11 +156,10 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BUILD_CUDA: ${{ inputs.build_cuda }}
-          # Temporary pause after the manual Inkling build; resumes automatically.
-          # 2026-12-08: the nightly channel now builds on every scheduled run,
-          # and the 2026-12-10 run would race the manual nightly build (same
-          # concurrency group -> one of them gets cancelled). Skip it.
-          SCHEDULE_PAUSE_UNTIL: "2026-12-11"
+          # Temporary pause: the scheduled build is pushed 3 days out so it does
+          # not race the push-triggered build (same concurrency group -> one of
+          # them gets cancelled). Resumes automatically.
+          SCHEDULE_PAUSE_UNTIL: "2026-12-16"
         run: |
           pause_until="${SCHEDULE_PAUSE_UNTIL}"
           today=$(date -u +%F)
