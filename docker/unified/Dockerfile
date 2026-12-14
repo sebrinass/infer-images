@@ -668,12 +668,21 @@ COPY --from=sd-build /install/lib/ /usr/local/lib/
 COPY --from=llama-build /install/hsdecide/ /opt/hsdecide/
 COPY --from=hsdecide-build /opt/hsdecide-src /opt/hsdecide-src
 COPY --from=hsdecide-build /usr/local/bin/hs-decide-serve /usr/local/bin/hs-decide-serve
+# The shim links against libcuda.so.1, which only exists on a machine with the
+# NVIDIA driver installed - the build host has no GPU, so dlopen'ing it here is
+# guaranteed to fail and proves nothing. Check what CAN be checked at build
+# time: both files landed and the shim is a well-formed ELF with its dynamic
+# section intact. The actual load is exercised on the first container start.
 RUN if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
         echo /opt/hsdecide/lib > /etc/ld.so.conf.d/hsdecide.conf && ldconfig && \
         pip install --break-system-packages --no-cache-dir -q "fastapi>=0.115" "uvicorn>=0.30" && \
         pip install --break-system-packages --no-cache-dir -q --no-deps /opt/hsdecide-src/serving && \
         python3 -c "import hindsight_decision, fastapi, uvicorn; print('hs-decide: python deps ok')" && \
-        python3 -c "import ctypes; ctypes.CDLL('/opt/hsdecide/lib/libhs_decide_llama.so'); print('hs-decide: shim loads')" ; \
+        test -f /opt/hsdecide/lib/libhs_decide_llama.so && \
+        test -f /opt/hsdecide/server.py && \
+        readelf -d /opt/hsdecide/lib/libhs_decide_llama.so >/dev/null && \
+        readelf -d /opt/hsdecide/lib/libhs_decide_llama.so | grep -q "NEEDED.*libllama" && \
+        echo "hs-decide: shim + server present, links libllama (libcuda resolves at runtime)" ; \
     else \
         echo "INCLUDE_HSDECIDE=0 -> hs-decide not installed"; \
     fi
