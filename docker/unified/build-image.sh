@@ -58,8 +58,15 @@ STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE:-1}"
 INCLUDE_EDGE0="${INCLUDE_EDGE0:-0}"
 # SD is opt-in (default off): nothing is built unless explicitly requested.
 INCLUDE_SD="${INCLUDE_SD:-0}"
-# hs-decide is opt-in (default off): Hindsight's 0.8B decision model, CPU venv.
+# hs-decide is opt-in (default off): Hindsight's 0.8B decision model. Runs on
+# llama.cpp through a ctypes shim (shared-lib llama.cpp + libhs_decide_llama.so),
+# so no torch and no CUDA-torch install - it costs the image the shared libs,
+# not 5.9 GB.
 INCLUDE_HSDECIDE="${INCLUDE_HSDECIDE:-0}"
+# The shim project is followed at its branch head on every build, never pinned:
+# it is small (one .cpp + one server.py) and a pin would rot silently. Point
+# HSDECIDE_SHIM_REF at a tag/commit when a build must be reproducible.
+HSDECIDE_SHIM_REF="${HSDECIDE_SHIM_REF:-main}"
 # The rootless variant (container runs as an unprivileged user) is a separate
 # image layered on top of the main one. It re-chowns ~20 GB of venv files,
 # which Docker turns into a full extra copy of them in a new layer. Nothing
@@ -637,6 +644,7 @@ BUILD_ARGS=(
     --build-arg "INCLUDE_EDGE0=${INCLUDE_EDGE0}"
     --build-arg "INCLUDE_SD=${INCLUDE_SD}"
     --build-arg "INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}"
+    --build-arg "HSDECIDE_SHIM_REF=${HSDECIDE_SHIM_REF}"
     -f "${DOCKERFILE}"
 )
 # NOTE: no `-t` here on purpose. Registry (CI) builds push a STAGING tag first

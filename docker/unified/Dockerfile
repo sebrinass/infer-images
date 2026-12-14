@@ -162,14 +162,26 @@ FROM builder-base AS llama-build
 ARG LLAMA_COMMIT_HASH=master
 ARG INCLUDE_LLAMA=1
 ARG INCLUDE_LLAMATTS=0
-COPY install-llama.sh /build/
+# hs-decide rides on this stage: its shim needs a SHARED-LIB llama.cpp built
+# from the very source tree install-llama.sh clones here, so a second clone and
+# a second CUDA toolchain setup would be pure waste.
+ARG INCLUDE_HSDECIDE=0
+ARG HSDECIDE_SHIM_REF=main
+COPY install-llama.sh install-hsdecide-llamacpp.sh /build/
 RUN --mount=type=cache,id=ccache,target=/ccache \
     --mount=type=cache,id=llama,target=/src/llama.cpp/build \
+    --mount=type=cache,id=llama-shared,target=/src/llama.cpp/build-shared \
     if [ "$INCLUDE_LLAMA" = "1" ]; then \
         INCLUDE_LLAMATTS="${INCLUDE_LLAMATTS}" bash /build/install-llama.sh "${LLAMA_COMMIT_HASH}"; \
     else \
         echo "INCLUDE_LLAMA=0 -> skipping llama.cpp build"; \
         mkdir -p /install/bin; \
+    fi && \
+    if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
+        bash /build/install-hsdecide-llamacpp.sh "${HSDECIDE_SHIM_REF}"; \
+    else \
+        echo "INCLUDE_HSDECIDE=0 -> skipping the hs-decide llama.cpp shim"; \
+        mkdir -p /install/hsdecide/lib; \
     fi
 
 # Download llama-swap release binary
@@ -647,33 +659,21 @@ COPY edge0-run /opt/edge0/run
 COPY --from=sd-build /install/bin/ /usr/local/bin/
 COPY --from=sd-build /install/lib/ /usr/local/lib/
 
-# Copy the vendored hs-decide serving package (empty placeholder and a no-op
-# launcher when INCLUDE_HSDECIDE=0, so these COPYs never fail), then install it
-# into the vLLM venv.
-#
-# INCLUDE_VLLM=1: --no-deps is load-bearing there - torch, transformers, fastapi
-# and pillow already live in that venv, and letting pip resolve would rewrite the
-# vLLM dependency tree this image is built around.
-#
-# INCLUDE_VLLM=0: the venv is empty, so the package is installed with its
-# "server" extra (torch>=2.6, fastapi, uvicorn) and a CPU-only torch from PyPI is
-# replaced with the cu126 wheel. The build host has no GPU, so the check is
-# torch.version.cuda, not torch.cuda.is_available().
+# Copy the hs-decide pieces: the shared-lib llama.cpp + the ctypes shim (both
+# built in llama-build), the FastAPI front-end, and the vendored serving package
+# that renders prompts from decision.json and scores the logits. No torch
+# anywhere - the forward pass is llama.cpp's, so the ~5.9 GB CUDA-torch install
+# the transformers path needed is gone. Empty placeholders when
+# INCLUDE_HSDECIDE=0, so these COPYs never fail.
+COPY --from=llama-build /install/hsdecide/ /opt/hsdecide/
 COPY --from=hsdecide-build /opt/hsdecide-src /opt/hsdecide-src
 COPY --from=hsdecide-build /usr/local/bin/hs-decide-serve /usr/local/bin/hs-decide-serve
 RUN if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
-        if [ "$INCLUDE_VLLM" = "1" ]; then \
-            /opt/vllm-venv/bin/python -m pip install --no-cache-dir --no-deps /opt/hsdecide-src/serving; \
-            /opt/vllm-venv/bin/python -c "import hindsight_decision, torch; assert torch.version.cuda"; \
-        else \
-            /opt/vllm-venv/bin/python -m pip install --no-cache-dir "/opt/hsdecide-src/serving[server]"; \
-            if ! /opt/vllm-venv/bin/python -c "import torch,sys; sys.exit(0 if torch.version.cuda else 1)"; then \
-                echo "hs-decide: CPU-only torch resolved, reinstalling the cu126 build"; \
-                /opt/vllm-venv/bin/python -m pip install --no-cache-dir --force-reinstall --index-url https://download.pytorch.org/whl/cu126 torch; \
-            fi; \
-            /opt/vllm-venv/bin/python -c "import hindsight_decision, torch; assert torch.version.cuda, 'hs-decide needs a CUDA build of torch'"; \
-        fi; \
-        echo "hs-decide: installed into /opt/vllm-venv"; \
+        echo /opt/hsdecide/lib > /etc/ld.so.conf.d/hsdecide.conf && ldconfig && \
+        pip install --break-system-packages --no-cache-dir -q "fastapi>=0.115" "uvicorn>=0.30" && \
+        pip install --break-system-packages --no-cache-dir -q --no-deps /opt/hsdecide-src/serving && \
+        python3 -c "import hindsight_decision, fastapi, uvicorn; print('hs-decide: python deps ok')" && \
+        python3 -c "import ctypes; ctypes.CDLL('/opt/hsdecide/lib/libhs_decide_llama.so'); print('hs-decide: shim loads')" ; \
     else \
         echo "INCLUDE_HSDECIDE=0 -> hs-decide not installed"; \
     fi
