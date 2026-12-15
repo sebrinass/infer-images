@@ -451,8 +451,8 @@ RUN if [ "$INCLUDE_SD" = "1" ]; then \
 # Fetch hs-decide-1-flash: Hindsight's 0.8B decision model. It answers typed
 # questions (choice / score / noul) from a single forward pass and never emits
 # text, so there is no decode loop to schedule -> no vLLM, no llama.cpp. This
-# stage only vendors the serving package; the runtime stage installs it into the
-# vLLM venv, whose CUDA torch it reuses, so no torch is downloaded here at all.
+# stage only vendors the serving package (prompt rendering + logit scoring);
+# the forward pass is llama.cpp's, via the ctypes shim built in llama-build.
 # The 1.5 GB weights stay out of the image and mount at runtime like the rest.
 FROM ubuntu:24.04 AS hsdecide-build
 ARG INCLUDE_HSDECIDE=0
@@ -674,10 +674,12 @@ COPY --from=hsdecide-build /usr/local/bin/hs-decide-serve /usr/local/bin/hs-deci
 # time: both files landed and the shim is a well-formed ELF with its dynamic
 # section intact. The actual load is exercised on the first container start.
 RUN if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
-        echo /opt/hsdecide/lib > /etc/ld.so.conf.d/hsdecide.conf && ldconfig && \
-        pip install --break-system-packages --no-cache-dir -q "fastapi>=0.115" "uvicorn>=0.30" && \
-        pip install --break-system-packages --no-cache-dir -q --no-deps /opt/hsdecide-src/serving && \
-        python3 -c "import hindsight_decision, fastapi, uvicorn; print('hs-decide: python deps ok')" && \
+        echo /opt/hsdecide/lib > /etc/ld.so.conf.d/hsdecide.conf && \
+        mkdir -p /opt/llamacpp && ln -sfn /opt/hsdecide/lib /opt/llamacpp/lib && \
+        ldconfig && \
+        /usr/bin/python3 -m pip install --break-system-packages --no-cache-dir -q \
+            "fastapi>=0.115" "uvicorn>=0.30" /opt/hsdecide-src/serving && \
+        /usr/bin/python3 -c "import hindsight_decision, fastapi, uvicorn, transformers; print('hs-decide: python deps ok')" && \
         test -f /opt/hsdecide/lib/libhs_decide_llama.so && \
         test -f /opt/hsdecide/server.py && \
         readelf -d /opt/hsdecide/lib/libhs_decide_llama.so >/dev/null && \
@@ -768,7 +770,7 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
         echo "stable-diffusion: disabled (INCLUDE_SD=0)" >> /versions.txt; \
     fi && \
     if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
-        echo "hs-decide: $(/opt/vllm-venv/bin/python -c 'import importlib.metadata as m; print(m.version("hindsight_decision"))' 2>/dev/null || echo 'installed') on vllm-venv torch $(/opt/vllm-venv/bin/python -c 'import torch; print(torch.__version__)' 2>/dev/null || echo '?')" >> /versions.txt; \
+        echo "hs-decide: $(/usr/bin/python3 -c 'import importlib.metadata as m; print(m.version("hindsight_decision"))' 2>/dev/null || echo 'installed') on llama.cpp (ctypes shim, no torch)" >> /versions.txt; \
     else \
         echo "hs-decide: disabled (INCLUDE_HSDECIDE=0)" >> /versions.txt; \
     fi && \
