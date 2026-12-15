@@ -17,7 +17,10 @@
 #
 # The 1.5 GB GGUF stays out of the image, mounted at runtime under /models like
 # every other weight file.
-set -euo pipefail
+set -eu
+# No `-o pipefail`: this script has no pipelines that matter, and the build's
+# shell rejects the option name (CI: "set: pipefail: invalid option name").
+echo "hs-decide: fetching serving package (shell ${BASH_VERSION:-sh})"
 
 SRC=/opt/hsdecide-src
 HF_ENDPOINT="${HF_ENDPOINT:-https://huggingface.co}"
