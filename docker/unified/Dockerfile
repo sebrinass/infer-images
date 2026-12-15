@@ -549,7 +549,7 @@ ARG RUN_UID=0
 # INCLUDE_STRATA.
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     apt-get update && apt-get install -y --no-install-recommends \
-    libgomp1 python3 python3.12-dev gcc curl ca-certificates ffmpeg \
+    libgomp1 python3 python3.12-dev python3.12-venv gcc curl ca-certificates ffmpeg \
     libvulkan1 mesa-vulkan-drivers \
     python3-numpy python3-sentencepiece python3-pip \
     espeak-ng \
@@ -677,9 +677,11 @@ RUN if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
         echo /opt/hsdecide/lib > /etc/ld.so.conf.d/hsdecide.conf && \
         mkdir -p /opt/llamacpp && ln -sfn /opt/hsdecide/lib /opt/llamacpp/lib && \
         ldconfig && \
-        /usr/bin/python3 -m pip install --break-system-packages --no-cache-dir -q \
+        /usr/bin/python3 -m venv /opt/hsdecide-venv && \
+        /opt/hsdecide-venv/bin/pip install --no-cache-dir -q --upgrade pip && \
+        /opt/hsdecide-venv/bin/pip install --no-cache-dir -q \
             "fastapi>=0.115" "uvicorn>=0.30" /opt/hsdecide-src/serving && \
-        /usr/bin/python3 -c "import hindsight_decision, fastapi, uvicorn, transformers; print('hs-decide: python deps ok')" && \
+        /opt/hsdecide-venv/bin/python -c "import hindsight_decision, fastapi, uvicorn, transformers; print('hs-decide: python deps ok')" && \
         test -f /opt/hsdecide/lib/libhs_decide_llama.so && \
         test -f /opt/hsdecide/server.py && \
         readelf -d /opt/hsdecide/lib/libhs_decide_llama.so >/dev/null && \
@@ -770,7 +772,7 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
         echo "stable-diffusion: disabled (INCLUDE_SD=0)" >> /versions.txt; \
     fi && \
     if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
-        echo "hs-decide: $(/usr/bin/python3 -c 'import importlib.metadata as m; print(m.version("hindsight_decision"))' 2>/dev/null || echo 'installed') on llama.cpp (ctypes shim, no torch)" >> /versions.txt; \
+        echo "hs-decide: $(/opt/hsdecide-venv/bin/python -c 'import importlib.metadata as m; print(m.version("hindsight_decision"))' 2>/dev/null || echo 'installed') on llama.cpp (ctypes shim, no torch)" >> /versions.txt; \
     else \
         echo "hs-decide: disabled (INCLUDE_HSDECIDE=0)" >> /versions.txt; \
     fi && \

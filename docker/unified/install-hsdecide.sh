@@ -49,9 +49,10 @@ rm -rf "${FETCH}"
 # the 5.9 GB the transformers path needed.
 cat > /usr/local/bin/hs-decide-serve <<'SH'
 #!/bin/sh
-# Absolute interpreter on purpose: the container PATH puts the strata venv's
-# python3 first, and the deps live in the system python (see the Dockerfile).
-exec /usr/bin/python3 /opt/hsdecide/server.py "$@"
+# Its own venv on purpose: the runtime ships a Debian numpy 1.26 that pip
+# refuses to uninstall, and hindsight_decision wants numpy>=2. A venv keeps
+# both sides happy without touching the system packages.
+exec /opt/hsdecide-venv/bin/python /opt/hsdecide/server.py "$@"
 SH
 chmod 755 /usr/local/bin/hs-decide-serve
 
