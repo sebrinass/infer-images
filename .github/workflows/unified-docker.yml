@@ -58,7 +58,7 @@ on:
         description: "Include vLLM (core venv)"
         type: boolean
         required: false
-        default: true
+        default: false
       include_vllm_omni:
         description: "Opt in to vLLM-Omni (version auto-aligned to the vLLM line)"
         type: boolean
@@ -290,16 +290,15 @@ jobs:
           # SGLang is opt-in (vLLM covers the same models): only an explicit
           # `true` on a manual run enables it, push/schedule builds leave it out.
           INCLUDE_SGLANG: ${{ inputs.include_sglang == true && '1' || '0' }}
-          # SD is opt-in: only an explicit `true` enables it.
-          INCLUDE_SD: ${{ inputs.include_sd == true && '1' || '0' }}
+          # SD and audio.cpp are part of the default image (default-on, like
+          # hs-decide): push/schedule builds include them so an auto-update
+          # never drops them; a manual run can still opt out.
+          INCLUDE_SD: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_sd == true) && '1' || '0' }}
           # hs-decide is part of the default image so Hindsight keeps working
           # after auto-updates; manual runs can still opt out.
           INCLUDE_HSDECIDE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_hsdecide == true) && '1' || '0' }}
-          # audio.cpp, llama-tts and the rootless variant are opt-in the same
-          # way: an explicit `true` on a manual run enables them, push/schedule
-          # builds leave them out. (The opt-in form is safe here: an empty
-          # `inputs` value compares false against `true`, so it yields '0'.)
-          INCLUDE_AUDIOCPP: ${{ inputs.include_audiocpp == true && '1' || '0' }}
+          # audio.cpp and llama-tts: llama-tts stays opt-in.
+          INCLUDE_AUDIOCPP: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_audiocpp == true) && '1' || '0' }}
           INCLUDE_LLAMATTS: ${{ inputs.include_llamatts == true && '1' || '0' }}
           # One rolling tag for the only consumer (the Llama-Swap container
           # tracks :latest). The channel changes what goes INTO the image, not

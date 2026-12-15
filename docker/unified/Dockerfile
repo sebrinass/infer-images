@@ -805,6 +805,7 @@ ARG INCLUDE_STRATA=1
 ARG INCLUDE_INKLING=0
 ARG INCLUDE_Q4LITE_SM86=0
 ARG INCLUDE_EDGE0=0
+ARG INCLUDE_SD=0
 ARG INCLUDE_HSDECIDE=0
 RUN set -e; \
     if [ "$INCLUDE_LLAMA_SWAP" = "1" ]; then \
@@ -817,6 +818,10 @@ RUN set -e; \
     if [ "$INCLUDE_AUDIOCPP" = "1" ]; then \
         command -v audiocpp_server >/dev/null || { echo "verify: audiocpp_server MISSING" >&2; exit 1; }; \
         command -v audiocpp_cli >/dev/null || { echo "verify: audiocpp_cli MISSING" >&2; exit 1; }; \
+    fi; \
+    if [ "$INCLUDE_SD" = "1" ]; then \
+        command -v sd-server >/dev/null || { echo "verify: sd-server MISSING" >&2; exit 1; }; \
+        command -v sd-cli >/dev/null || { echo "verify: sd-cli MISSING" >&2; exit 1; }; \
     fi; \
     if [ "$INCLUDE_VLLM" = "1" ]; then \
         command -v vllm >/dev/null || { echo "verify: vllm MISSING" >&2; exit 1; }; \
@@ -871,9 +876,13 @@ RUN set -e; \
     fi; \
     if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
         test -x /usr/local/bin/hs-decide-serve || { echo "verify: hs-decide-serve MISSING" >&2; exit 1; }; \
-        test -x /opt/vllm-venv/bin/hindsight-decision-serve-transformers || { echo "verify: hs-decide launcher MISSING" >&2; exit 1; }; \
-        /opt/vllm-venv/bin/python -c "import hindsight_decision, torch, transformers" \
-            || { echo "verify: hs-decide install BROKEN" >&2; exit 1; }; \
-        echo "verify: hs-decide on torch $(/opt/vllm-venv/bin/python -c 'import torch; print(torch.__version__ + (", cuda " + torch.version.cuda if torch.version.cuda else ", cpu-only"))')"; \
+        test -x /opt/hsdecide-venv/bin/python || { echo "verify: hs-decide venv MISSING" >&2; exit 1; }; \
+        /opt/hsdecide-venv/bin/python -c "import hindsight_decision, fastapi, uvicorn, transformers" \
+            || { echo "verify: hs-decide venv BROKEN" >&2; exit 1; }; \
+        test -f /opt/hsdecide/lib/libhs_decide_llama.so || { echo "verify: hs-decide shim MISSING" >&2; exit 1; }; \
+        readelf -d /opt/hsdecide/lib/libhs_decide_llama.so | grep -q "NEEDED.*libllama" \
+            || { echo "verify: hs-decide shim link BROKEN" >&2; exit 1; }; \
+        test -L /opt/llamacpp/lib || { echo "verify: /opt/llamacpp/lib symlink MISSING" >&2; exit 1; }; \
+        echo "verify: hs-decide ok (llama.cpp ctypes shim)"; \
     fi; \
     echo "verify: all required binaries present"
