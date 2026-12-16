@@ -233,15 +233,17 @@ jobs:
           # the channel decides what goes INTO the image, not the tag name, so
           # the one consumer (the Llama-Swap container) never has to be touched.
           # On push/schedule the inputs are empty, so the default channel
-          # (nightly) applies. strata_ref pins Strata explicitly.
-          STRATA_REF: ${{ inputs.strata_ref || (inputs.channel == 'stable' && 'latest' || 'main') }}
+          # applies: the same 'stable' a manual run gets, i.e. the upstream
+          # release tags. Only a manual run that asks for 'nightly' gets main
+          # HEAD. strata_ref pins Strata explicitly.
+          STRATA_REF: ${{ inputs.strata_ref || ((inputs.channel || 'stable') == 'stable' && 'latest' || 'main') }}
           # The Ampere-tuned Strata fork: its branch head is the version (it
           # publishes no releases), so a build always takes the newest commit.
           # No workflow_dispatch input for it: GitHub allows 25 inputs per
           # workflow and this file already uses all 25. Pin it by editing this
           # line, or build locally with STRATA_SM86_REF=<commit>.
           STRATA_SM86_REF: "main"
-          VLLM_NIGHTLY: ${{ inputs.channel == 'stable' && '0' || '1' }}
+          VLLM_NIGHTLY: ${{ (inputs.channel || 'stable') == 'stable' && '0' || '1' }}
           EDGE0_REF: ${{ inputs.edge0_ref || 'latest' }}
           # Authenticate the api.github.com release lookups in
           # build-image.sh - anonymous calls from shared runner IPs
