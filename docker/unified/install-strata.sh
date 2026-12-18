@@ -27,6 +27,22 @@
 # never builds, so it is fetched from the same release instead of compiled twice.
 set -e
 
+# GitHub sometimes refuses a runner's connection ("Couldn't connect to server",
+# "Connection timed out"). One flaky fetch must not kill a build that has
+# already spent hours compiling, so every fetch/clone goes through this.
+retry_git() {
+    attempt=1
+    until "$@"; do
+        if [ "$attempt" -ge 8 ]; then
+            echo "git failed after ${attempt} attempts: $*" >&2
+            return 1
+        fi
+        attempt=$((attempt + 1))
+        echo "git failed (attempt ${attempt}/8), retrying in 20s: $*" >&2
+        sleep 20
+    done
+}
+
 STRATA_REF="${1:-latest}"
 # The release tag STRATA_REF was resolved from, when the caller knew it. build-image.sh
 # resolves "latest" once (with a token: anonymous api.github.com calls from shared runner
@@ -68,8 +84,8 @@ if [ ! -d .git ]; then
     git init
     git remote add origin "${STRATA_REPO}"
 fi
-git fetch --depth=1 origin "${STRATA_REF}"
-git checkout -f FETCH_HEAD
+retry_git git fetch --depth=1 origin "${STRATA_REF}"
+retry_git git checkout -f FETCH_HEAD
 # The image needs the sources, not their history: a shallow .git is still a few
 # hundred MB in the layer, and the staging copy below leaves it out.
 rm -rf "$SRC/.git"

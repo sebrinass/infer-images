@@ -3,6 +3,22 @@
 # Usage: BACKEND=cuda|vulkan ./install-audiocpp.sh <commit_hash_or_branch>
 set -e
 
+# GitHub sometimes refuses a runner's connection ("Couldn't connect to server",
+# "Connection timed out"). One flaky fetch must not kill a build that has
+# already spent hours compiling, so every fetch/clone goes through this.
+retry_git() {
+    attempt=1
+    until "$@"; do
+        if [ "$attempt" -ge 8 ]; then
+            echo "git failed after ${attempt} attempts: $*" >&2
+            return 1
+        fi
+        attempt=$((attempt + 1))
+        echo "git failed (attempt ${attempt}/8), retrying in 20s: $*" >&2
+        sleep 20
+    done
+}
+
 COMMIT_HASH="${1:-main}"
 BACKEND="${BACKEND:-cuda}"
 
@@ -16,8 +32,8 @@ if [ ! -d .git ]; then
     git init
     git remote add origin https://github.com/0xShug0/audio.cpp.git
 fi
-git fetch --depth=1 origin "${COMMIT_HASH}"
-git checkout FETCH_HEAD
+retry_git git fetch --depth=1 origin "${COMMIT_HASH}"
+retry_git git checkout FETCH_HEAD
 
 # Common cmake flags
 CMAKE_FLAGS=(

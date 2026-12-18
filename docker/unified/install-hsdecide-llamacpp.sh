@@ -21,6 +21,22 @@ set -e
 SHIM_REF="${1:-main}"
 SHIM_REPO="${SHIM_REPO:-https://github.com/JohnsonRan/hs-decide-llamacpp.git}"
 
+# GitHub sometimes refuses a runner's connection ("Couldn't connect to server",
+# "Connection timed out"). One flaky fetch must not kill a build that has
+# already spent hours compiling, so every fetch/clone goes through this.
+retry_git() {
+    attempt=1
+    until "$@"; do
+        if [ "$attempt" -ge 8 ]; then
+            echo "git failed after ${attempt} attempts: $*" >&2
+            return 1
+        fi
+        attempt=$((attempt + 1))
+        echo "git failed (attempt ${attempt}/8), retrying in 20s: $*" >&2
+        sleep 20
+    done
+}
+
 if [ ! -d /src/llama.cpp/include ]; then
     echo "FATAL: /src/llama.cpp is missing - the shim needs llama.cpp's source and headers;" >&2
     echo "       build with INCLUDE_LLAMA=1 when INCLUDE_HSDECIDE=1" >&2
@@ -58,7 +74,7 @@ find build-shared -name 'lib*.so*' ! -path '*/CMakeFiles/*' -exec cp -a {} /inst
 
 echo "=== Fetching the hs-decide shim (${SHIM_REF} from ${SHIM_REPO}, never pinned) ==="
 rm -rf /src/hs-decide-llamacpp
-git clone --depth 1 --branch "${SHIM_REF}" "${SHIM_REPO}" /src/hs-decide-llamacpp
+retry_git git clone --depth 1 --branch "${SHIM_REF}" "${SHIM_REPO}" /src/hs-decide-llamacpp
 
 echo "=== Compiling libhs_decide_llama.so ==="
 g++ -O3 -shared -fPIC -std=c++17 \
