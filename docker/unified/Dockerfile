@@ -110,12 +110,20 @@ ENV CCACHE_DIR=/ccache
 ENV CCACHE_MAXSIZE=2G
 ENV PATH="/usr/lib/ccache:${PATH}"
 
+# NCCL is pinned to the CUDA 13.0 build on purpose. The base image's apt
+# pin resolves libnccl2 to 2.28.3-1+cuda13.0, while the UNVERSIONED
+# libnccl-dev resolves to the newest one in the repo (2.32.7-1+cuda13.5),
+# whose strict dependency on libnccl2 (= 2.32.7-1+cuda13.5) then conflicts
+# with the pinned runtime ("Unable to correct problems, you have held broken
+# packages"). The NCCL that ships in the image has to be the one built
+# against the same CUDA minor as the image - it is also the one whose
+# multi-GPU (P2P) kernels match the R580 driver we pair this image with.
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake git python3 python3-pip libssl-dev \
     curl ca-certificates ccache make wget \
     gcc-14 g++-14 \
-    libnccl-dev \
+    libnccl2=2.28.3-1+cuda13.0 libnccl-dev=2.28.3-1+cuda13.0 \
     libvulkan-dev glslang-tools spirv-tools vulkan-validationlayers glslc \
     spirv-headers \
     && rm -rf /var/lib/apt/lists/*
