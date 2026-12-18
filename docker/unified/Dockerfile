@@ -472,6 +472,15 @@ ARG RUN_UID=0
 #
 # libatomic1 is only needed by the Strata engine, so it is guarded by
 # INCLUDE_STRATA.
+#
+# No cuda-keyring package is installed here on purpose: the 12.9.1 base
+# image already trusts the NVIDIA CUDA repo the legacy way (key in
+# /etc/apt/trusted.gpg, no signed-by in the sources entry), and adding the
+# keyring 1.1 package introduces a second entry for the SAME repo URL with
+# a different Signed-By value. apt then refuses the index with
+# "Conflicting values set for option Signed-By ... The list of sources could
+# not be read." and exits 100. The 13.0-based stages keep the keyring
+# package because their base image already uses the signed-by layout.
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     apt-get update && apt-get install -y --no-install-recommends --allow-change-held-packages \
     libgomp1 python3 python3.12-dev python3.12-venv gcc curl ca-certificates ffmpeg \
@@ -481,10 +490,6 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     && rm -f /usr/lib/x86_64-linux-gnu/libvulkan_radeon.so \
     && rm -f /usr/share/vulkan/icd.d/radeon_icd.json \
     && rm -rf /var/lib/apt/lists/* \
-    && curl -fsSL -o /tmp/cuda-keyring.deb \
-        https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb \
-    && dpkg -i /tmp/cuda-keyring.deb \
-    && rm -f /tmp/cuda-keyring.deb \
     && apt-get update \
     && apt-get install -y --no-install-recommends --allow-change-held-packages cuda-nvcc-12-9 cuda-driver-dev-12-9 \
     && if [ "$INCLUDE_STRATA" = "1" ]; then \
