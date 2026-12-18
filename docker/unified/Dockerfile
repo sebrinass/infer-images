@@ -115,8 +115,14 @@ ENV PATH="/usr/lib/ccache:${PATH}"
 # is the newest NCCL built for CUDA 12.9 - the last CUDA 12 line - so this
 # pin cannot rot. It is also the NCCL whose multi-GPU (P2P) kernels match
 # the R580 driver we pair this image with.
+#
+# The 12.9.1 base image also HOLDS libnccl2/libnccl-dev, so moving them to
+# the pinned version needs --allow-change-held-packages. Without it apt
+# exits 100 with "Held packages were changed and -y was used without
+# --allow-change-held-packages". The pinned NCCL itself only needs
+# libc6/libgcc-s1/libstdc++6, so the upgrade is self-contained.
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get update && apt-get install -y --no-install-recommends --allow-change-held-packages \
     build-essential cmake git python3 python3-pip libssl-dev \
     curl ca-certificates ccache make wget \
     gcc-14 g++-14 \
@@ -351,7 +357,7 @@ COPY install-strata.sh /build/
 # INCLUDE_STRATA=0 skips the apt deps + the whole build and only creates the
 # placeholder paths the runtime COPY needs.
 RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [ "$STRATA_BUILD_ENGINE" = "1" ] || [ "$INCLUDE_Q4LITE" = "1" ]; }; then \
-        apt-get update && apt-get install -y --no-install-recommends \
+        apt-get update && apt-get install -y --no-install-recommends --allow-change-held-packages \
             python3.12-venv unzip \
             && rm -rf /var/lib/apt/lists/* \
             && STRATA_BUILD_VISION="${STRATA_BUILD_VISION}" STRATA_BUILD_VISION_CUDA="${STRATA_BUILD_VISION_CUDA}" \
@@ -467,7 +473,7 @@ ARG RUN_UID=0
 # libatomic1 is only needed by the Strata engine, so it is guarded by
 # INCLUDE_STRATA.
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
-    apt-get update && apt-get install -y --no-install-recommends \
+    apt-get update && apt-get install -y --no-install-recommends --allow-change-held-packages \
     libgomp1 python3 python3.12-dev python3.12-venv gcc curl ca-certificates ffmpeg \
     libvulkan1 mesa-vulkan-drivers \
     python3-numpy python3-sentencepiece python3-pip \
@@ -480,7 +486,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     && dpkg -i /tmp/cuda-keyring.deb \
     && rm -f /tmp/cuda-keyring.deb \
     && apt-get update \
-    && apt-get install -y --no-install-recommends cuda-nvcc-12-9 cuda-driver-dev-12-9 \
+    && apt-get install -y --no-install-recommends --allow-change-held-packages cuda-nvcc-12-9 cuda-driver-dev-12-9 \
     && if [ "$INCLUDE_STRATA" = "1" ]; then \
            apt-get install -y --no-install-recommends libatomic1; \
        fi \
