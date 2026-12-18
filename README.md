@@ -6,8 +6,10 @@ build.
 
     docker pull ghcr.io/sebrinass/infer-images:latest
 
-The image carries CUDA and Vulkan backends, llama.cpp, llama-swap, vLLM and
-Strata by default; Edge0, SGLang, audio.cpp, hs-decide and the rest are opt-in.
+The image carries CUDA and Vulkan backends, llama.cpp, llama-swap, Strata
+(runtime + main engine + q4_lite), stable-diffusion.cpp, audio.cpp,
+hs-decide and volta-forever (the Volta compatibility layer) by default;
+vLLM, vLLM-Omni and SGLang are placeholders that are not built.
 Individual components are toggled with `INCLUDE_*` build args - see
 `docker/unified/README.md`.
 

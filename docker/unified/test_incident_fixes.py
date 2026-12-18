@@ -55,10 +55,10 @@ def eval_expr(event, checkbox):
 def eval_optin_expr(event, checkbox):
     """Evaluate the opt-in form: inputs.x == true && '1' || '0'
 
-    Used by the components that default to OFF (audio.cpp, llama-tts, the
-    rootless variant). An empty `inputs` value must yield '0' on push/schedule
-    builds, which the loose-equality rules give us for free: '' and true
-    coerce to 0 and 1, so they are not equal.
+    Used by the components that default to OFF (vLLM, vLLM-Omni, SGLang). An
+    empty `inputs` value must yield '0' on push/schedule builds, which the
+    loose-equality rules give us for free: '' and true coerce to 0 and 1, so
+    they are not equal.
     """
     inputs_val = "" if event != "workflow_dispatch" else checkbox
     return "1" if gh_truthy(gh_loose_eq(inputs_val, True)) else "0"
@@ -84,7 +84,7 @@ old_bug = gh_loose_eq("", False)
 print(f"  [{'PASS' if old_bug else 'FAIL'}] old form bug reproduced: '' == false is {old_bug} (must be True)")
 
 print()
-print("== [1b] opt-in expression truth table (audio.cpp / llama-tts / rootless) ==")
+print("== [1b] opt-in expression truth table (vLLM / vLLM-Omni / SGLang) ==")
 OPTIN_CASES = [
     # (event, checkbox, expected)
     ("schedule", None, "0"),

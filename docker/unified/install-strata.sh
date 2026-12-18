@@ -18,13 +18,9 @@
 #        it on the CPU, exactly like the CPU-only build)
 #        STRATA_BUILD_SPLIT=1 also builds strata-split (2-4 cards; it never
 #        activates on a 2x A2 pair, so off by default: it only costs build time)
-#        STRATA_BUILD_INKLING=1 also builds Inkling-2-Mini's strata-inkling
-#        component (default 0: unused by the live config)
 #        STRATA_BUILD_Q4LITE=1 also stages Qwen4-35B-A3B's q4_lite shape engine
 #        (default 1: fetched as the signed package the release ships, not built)
 #
-# Inkling-2-Mini's strata-inkling target can be built with the main engine and
-# staged as its own component under components/shapes/inkling2/engine/.
 #
 # Qwen4-35B-A3B is different: the q4_lite geometry is a SECOND program beside the
 # engine (engine/src/q4lite, its own CMake project) that engine/CMakeLists.txt
@@ -42,7 +38,6 @@ STRATA_ARCH="${CMAKE_CUDA_ARCHITECTURES:-86}"
 STRATA_VISION="${STRATA_BUILD_VISION:-0}"
 STRATA_VISION_CUDA="${STRATA_BUILD_VISION_CUDA:-1}"
 STRATA_SPLIT="${STRATA_BUILD_SPLIT:-0}"
-STRATA_BUILD_INKLING="${STRATA_BUILD_INKLING:-0}"
 STRATA_BUILD_Q4LITE="${STRATA_BUILD_Q4LITE:-1}"
 # 0 = do not compile the main engine (Qwen3.8-Flash-Next shape) and do not ship
 # its component. The terminal runtime, the vision encoder and q4_lite stay: a
@@ -52,7 +47,7 @@ SRC=/src/Strata
 VENV="${SRC}/terminal/.venv"
 
 # exported: the staging heredoc below runs as a child process and reads these
-export STRATA_ARCH STRATA_VISION STRATA_VISION_CUDA STRATA_SPLIT STRATA_BUILD_INKLING STRATA_BUILD_Q4LITE STRATA_BUILD_ENGINE
+export STRATA_ARCH STRATA_VISION STRATA_VISION_CUDA STRATA_SPLIT STRATA_BUILD_Q4LITE STRATA_BUILD_ENGINE
 
 # Never pin Strata: an empty or "latest" ref is resolved to the newest release
 # tag here, so even a direct call (or a build that forgets to pass a hash) picks
@@ -64,7 +59,7 @@ if [ -z "${STRATA_REF}" ] || [ "${STRATA_REF}" = "latest" ] || [ "${STRATA_REF}"
     echo "strata: resolved latest release -> ${STRATA_REF}"
 fi
 
-echo "=== Strata ${STRATA_REF} (arch ${STRATA_ARCH}, vision ${STRATA_VISION}, vision-cuda ${STRATA_VISION_CUDA}, split ${STRATA_SPLIT}, inkling ${STRATA_BUILD_INKLING}, q4lite ${STRATA_BUILD_Q4LITE}) ==="
+echo "=== Strata ${STRATA_REF} (arch ${STRATA_ARCH}, vision ${STRATA_VISION}, vision-cuda ${STRATA_VISION_CUDA}, split ${STRATA_SPLIT}, q4lite ${STRATA_BUILD_Q4LITE}) ==="
 
 # --- source (init-based fetch so a cached /src/Strata dir doesn't break clone) ---
 mkdir -p "$SRC"
@@ -134,7 +129,7 @@ cd "$SRC"
 "$VENV/bin/cmake" -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
     "-DCMAKE_MAKE_PROGRAM=${NINJA_BIN}" \
     -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
-    -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_INKLING=${STRATA_BUILD_INKLING} \
+    -DSTRATA_EXPERIMENTAL_SM60=$sm60 \
     -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON \
     -DGGML_CCACHE=OFF \
     -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_SKIP_BUILD_RPATH=OFF \
@@ -144,9 +139,6 @@ cd "$SRC"
 . tools/packaging/engine_targets.sh
 targets=$(engine_targets "$VENV/bin/cmake" build)
 read -r -a build_targets <<< "$targets"
-if [ "$STRATA_BUILD_INKLING" = "1" ]; then
-    build_targets+=(strata-inkling)
-fi
 "$VENV/bin/cmake" --build build --target "${build_targets[@]}" -j "$(nproc)"
 else
     echo "--- engine: skipped (STRATA_BUILD_ENGINE=0), q4_lite only"
@@ -286,9 +278,8 @@ meta = {
 print(f"engine staged: {eng / 'strata'} (version {version}, archs {archs}, vision {vision}){split_note}")
 PYEOF
 
-# --- stage the main engine and optional Inkling as signed-feed-compatible
-#     component packages. The runtime resolves component:strata-engine and,
-#     when built, component:strata-inkling through STRATA_COMPONENTS_DIR. ---
+# --- stage the main engine as a signed-feed-compatible component package. The
+#     runtime resolves component:strata-engine through STRATA_COMPONENTS_DIR. ---
 cd "$SRC"
 version=$("$VENV/bin/python" -c 'import json; print(json.load(open("terminal/engine/BUILD.json"))["version"])')
 cudafull=$(nvcc --version | sed -n 's/.*release \([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1)
@@ -306,9 +297,6 @@ components=/install/strata/components
 stage_root=/tmp/strata-component-stage
 rm -rf "$components" "$stage_root"
 mkdir -p "$components/engine" "$stage_root"
-if [ "$STRATA_BUILD_INKLING" = "1" ]; then
-    mkdir -p "$components/shapes/inkling2/engine"
-fi
 
 package_component() {
     local name="$1" shape="$2" binary="$3" stage="$4"
@@ -354,17 +342,6 @@ else
     rmdir "$components/engine" 2>/dev/null || true
 fi
 
-if [ "$STRATA_BUILD_INKLING" = "1" ]; then
-    ink_bin=""
-    if [ -f "$SRC/build/src/inkling2/strata-inkling" ]; then
-        ink_bin="$SRC/build/src/inkling2/strata-inkling"
-    elif [ -f "$SRC/build/strata-inkling" ]; then
-        ink_bin="$SRC/build/strata-inkling"
-    fi
-    [ -n "$ink_bin" ] || { echo "ERROR: strata-inkling was not built" >&2; exit 1; }
-    package_component strata-inkling inkling2 "$ink_bin" "$stage_root/inkling" "$components/shapes/inkling2/engine"
-fi
-
 # --- Qwen4-35B-A3B: the q4_lite geometry is a second program beside the engine
 #     (`strata` built for q4_lite + `strata-q4-lite`, engine/src/q4lite - its own
 #     CMake project the main one never builds). Strata ships that pair as a signed
@@ -408,9 +385,6 @@ if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
 fi
 
 package_dirs=("$components"/engine/*/)
-if [ "$STRATA_BUILD_INKLING" = "1" ]; then
-    package_dirs+=("$components"/shapes/inkling2/engine/*/)
-fi
 if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
     package_dirs+=("$components"/shapes/q4_lite/engine/*/)
 fi

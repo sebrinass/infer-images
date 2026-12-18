@@ -35,10 +35,6 @@ on:
           - nightly
         required: false
         default: "stable"
-      edge0_ref:
-        description: "Edge0 ref: 'latest' (repo HEAD), tag, or commit"
-        required: false
-        default: "latest"
       include_llama:
         description: "Include llama.cpp (CUDA+Vulkan dual backend)"
         type: boolean
@@ -64,11 +60,6 @@ on:
         type: boolean
         required: false
         default: false
-      include_vllm_gguf:
-        description: "Opt in to vllm-gguf-plugin (GGUF models via vLLM)"
-        type: boolean
-        required: false
-        default: false
       include_sglang:
         description: "Include SGLang"
         type: boolean
@@ -83,27 +74,12 @@ on:
         description: "Compile the Strata main engine (Qwen3.8-Flash-Next shape, ~20 min CUDA). Off = Qwen4-only build"
         type: boolean
         required: false
-        default: false
-      include_inkling:
-        description: "Include Inkling-2-Mini engine (requires Strata)"
-        type: boolean
-        required: false
-        default: false
+        default: true
       include_q4lite:
         description: "Include Qwen4-35B-A3B engine (q4_lite, requires Strata)"
         type: boolean
         required: false
         default: true
-      include_q4lite_sm86:
-        description: "Opt in to the Ampere-tuned Strata fork's q4_lite engine (independent module on its own path) - off by default"
-        type: boolean
-        required: false
-        default: false
-      include_edge0:
-        description: "Opt in to Edge0 (145B/120B latent-MoE engine) - off by default"
-        type: boolean
-        required: false
-        default: false
       include_sd:
         description: "Opt in to stable-diffusion.cpp (off by default)"
         type: boolean
@@ -114,11 +90,11 @@ on:
         type: boolean
         required: false
         default: true
-      include_llamatts:
-        description: "Opt in to llama.cpp's llama-tts tool (off by default)"
+      include_vf:
+        description: "Include volta-forever (Volta compatibility layer for CUDA 13 programs; present but not active)"
         type: boolean
         required: false
-        default: false
+        default: true
       build_rootless:
         description: "Removed 2026-12-09 (the re-chown cost a full extra ~20 GB layer); ignored"
         type: boolean
@@ -233,18 +209,9 @@ jobs:
           # the channel decides what goes INTO the image, not the tag name, so
           # the one consumer (the Llama-Swap container) never has to be touched.
           # On push/schedule the inputs are empty, so the default channel
-          # applies: the same 'stable' a manual run gets, i.e. the upstream
-          # release tags. Only a manual run that asks for 'nightly' gets main
-          # HEAD. strata_ref pins Strata explicitly.
-          STRATA_REF: ${{ inputs.strata_ref || ((inputs.channel || 'stable') == 'stable' && 'latest' || 'main') }}
-          # The Ampere-tuned Strata fork: its branch head is the version (it
-          # publishes no releases), so a build always takes the newest commit.
-          # No workflow_dispatch input for it: GitHub allows 25 inputs per
-          # workflow and this file already uses all 25. Pin it by editing this
-          # line, or build locally with STRATA_SM86_REF=<commit>.
-          STRATA_SM86_REF: "main"
-          VLLM_NIGHTLY: ${{ (inputs.channel || 'stable') == 'stable' && '0' || '1' }}
-          EDGE0_REF: ${{ inputs.edge0_ref || 'latest' }}
+          # (nightly) applies. strata_ref pins Strata explicitly.
+          STRATA_REF: ${{ inputs.strata_ref || (inputs.channel == 'stable' && 'latest' || 'main') }}
+          VLLM_NIGHTLY: ${{ inputs.channel == 'stable' && '0' || '1' }}
           # Authenticate the api.github.com release lookups in
           # build-image.sh - anonymous calls from shared runner IPs
           # get random 403 rate-limits (killed scheduled run #99).
@@ -268,27 +235,14 @@ jobs:
           # vLLM add-ons are opt-in: only an explicit `true` (manual run with
           # the box checked) enables them; push/schedule builds leave them out.
           INCLUDE_VLLM_OMNI: ${{ inputs.include_vllm_omni == true && '1' || '0' }}
-          INCLUDE_VLLM_GGUF: ${{ inputs.include_vllm_gguf == true && '1' || '0' }}
           INCLUDE_STRATA: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_strata == true) && '1' || '0' }}
           # The main engine is now a separate switch from the runtime: the image
           # this repo's consumer actually runs is Qwen4-only, so the ~20 min
           # sm_86 CUDA compile of the Flash-Next shape is opt-in.
-          STRATA_BUILD_ENGINE: ${{ inputs.include_strata_engine == true && '1' || '0' }}
-          # Inkling is opt-in: only an explicit `true` on a manual run enables it,
-          # push/schedule builds leave it out. INCLUDE_STRATA=0 also forces it off.
-          INCLUDE_INKLING: ${{ inputs.include_inkling == true && '1' || '0' }}
+          STRATA_BUILD_ENGINE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_strata_engine == true) && '1' || '0' }}
           # Qwen4-35B-A3B's q4_lite engine is ON for push/schedule builds like the
           # rest of the default set; INCLUDE_STRATA=0 forces it off in the Dockerfile.
           INCLUDE_Q4LITE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_q4lite == true) && '1' || '0' }}
-          # The sm86 fork engine is opt-in as of 2026-12-12: on this box it
-          # showed no decode-speed gain over upstream's q4_lite engine, so the
-          # push and schedule builds leave it out. Only an explicit `true` on a
-          # manual run brings it back.
-          INCLUDE_Q4LITE_SM86: ${{ (github.event_name == 'workflow_dispatch' && inputs.include_q4lite_sm86 == true) && '1' || '0' }}
-          # Edge0 is opt-in as of 2026-11-16 (the 120B pack lost to the 27B
-          # model on quality at ~14 tok/s): only an explicit `true` on a manual
-          # run enables it, push/schedule builds leave it out.
-          INCLUDE_EDGE0: ${{ inputs.include_edge0 == true && '1' || '0' }}
           # SGLang is opt-in (vLLM covers the same models): only an explicit
           # `true` on a manual run enables it, push/schedule builds leave it out.
           INCLUDE_SGLANG: ${{ inputs.include_sglang == true && '1' || '0' }}
@@ -299,9 +253,12 @@ jobs:
           # hs-decide is part of the default image so Hindsight keeps working
           # after auto-updates; manual runs can still opt out.
           INCLUDE_HSDECIDE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_hsdecide == true) && '1' || '0' }}
-          # audio.cpp and llama-tts: llama-tts stays opt-in.
+          # audio.cpp is part of the default image (default-on, like SD).
           INCLUDE_AUDIOCPP: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_audiocpp == true) && '1' || '0' }}
-          INCLUDE_LLAMATTS: ${{ inputs.include_llamatts == true && '1' || '0' }}
+          # volta-forever: the Volta compatibility layer for CUDA 13 programs.
+          # It is present in the image but NOT active - a V100 needs
+          # "vf <command>" in front of the program.
+          INCLUDE_VF: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_vf == true) && '1' || '0' }}
           # One rolling tag for the only consumer (the Llama-Swap container
           # tracks :latest). The channel changes what goes INTO the image, not
           # the tag name, so the container never has to be touched.
