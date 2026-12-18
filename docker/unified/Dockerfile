@@ -12,11 +12,11 @@
 #   Strata Qwen4-35B-A3B (q4_lite)   -> INCLUDE_Q4LITE (default 1)
 #   stable-diffusion.cpp (opt-in, OFF)      -> INCLUDE_SD
 #   Hindsight hs-decide-1-flash (opt-in,OFF)-> INCLUDE_HSDECIDE
-#   volta-forever (Volta compatibility)     -> INCLUDE_VF
 #
 # vLLM, vLLM-Omni and SGLang are PLACEHOLDERS as of 2026-12-18: the install
-# code is kept ready (torch index cu130, matching the CUDA 13.0 base image and
-# the 75;86 build), but they are not part of the default image - no live
+# code is kept ready in their own CUDA 13.0 stages (they do not serve the
+# V100, so they stay on CUDA 13 exactly as before), but they are not part of
+# the default image - no live
 # config entry uses them and they are the two biggest components. They are
 # installed in the SAME uv pip install as vLLM on purpose: splitting the
 # install would let uv re-resolve shared deps (torch etc.) and break the
@@ -29,7 +29,7 @@
 # Usage:
 #   docker buildx build -t infer-images:latest .
 #   docker buildx build --build-arg INCLUDE_SGLANG=0 -t infer-images:latest .
-#   docker buildx build --build-arg CMAKE_CUDA_ARCHITECTURES="86;89" -t infer-images:latest .
+#   docker buildx build --build-arg CMAKE_CUDA_ARCHITECTURES="70;86" -t infer-images:latest .
 #
 # Disabling a component keeps the image valid: the matching build stage only
 # creates placeholder paths (empty /install/bin, empty venvs), so the runtime
@@ -54,8 +54,9 @@ ARG INCLUDE_LLAMA=1
 ARG INCLUDE_AUDIOCPP=0
 ARG INCLUDE_LLAMA_SWAP=1
 # vLLM and vLLM-Omni are placeholders (default 0): the install code below is
-# ready for them (torch index cu130, matching the CUDA 13.0 base image), but
-# they are not part of the default image. Opt in with INCLUDE_VLLM=1.
+# ready for them in their own CUDA 13.0 stages (unchanged: they do not
+# serve the V100), but they are not part of the default image. Opt in with
+# INCLUDE_VLLM=1.
 ARG INCLUDE_VLLM=0
 ARG INCLUDE_VLLM_OMNI=0
 # SGLang is a placeholder too (default 0), same as vLLM.
@@ -85,45 +86,41 @@ ARG INCLUDE_SD=0
 # hs-decide is opt-in: a 0.8B classifier for Hindsight's consolidation triage.
 # No vLLM, no llama.cpp - see install-hsdecide.sh for why.
 ARG INCLUDE_HSDECIDE=0
-# volta-forever (VF): the compatibility layer that lets CUDA 13 programs
-# (built for sm_75 and later, with no code for sm_70) run on a Tesla V100
-# through the R580 driver. It ships prebuilt, is copied to /opt/volta-forever
-# and is NOT active by default - a V100 needs "vf <command>" in front of the
-# program. The two A2 cards keep running natively.
-ARG INCLUDE_VF=1
-
 # Builder base (CUDA devel + Vulkan SDK)
 # A single builder image that carries both the CUDA toolchain and the
 # Vulkan SDK, so llama.cpp can be compiled with GGML_CUDA + GGML_VULKAN
 # enabled at the same time (dual backend).
 
-FROM nvidia/cuda:13.0.3-devel-ubuntu24.04 AS builder-base
+FROM nvidia/cuda:12.9.1-devel-ubuntu24.04 AS builder-base
 
-# 75;86 - sm_75 is what a V100 needs under volta-forever (it translates the
-# sm_75 machine code back to the card's real sm_70), sm_86 is the Tesla A2
-# pair. The install scripts turn this into 75-real;86-real plus 86-virtual,
-# so both cards get real cubins and no PTX-only fallback.
-ARG CMAKE_CUDA_ARCHITECTURES="75;86"
+# 70;86 - sm_70 is the Tesla V100 (Volta), sm_86 is the Tesla A2 pair. CUDA
+# 12.9 is the LAST CUDA release that can still target sm_70 (CUDA 13 dropped
+# Volta/Pascal/Maxwell), so CUDA 12.9 is what gives the V100 real cubins with
+# no translation layer. The install scripts turn this into 70-real;86-real
+# plus 86-virtual, so both cards get real cubins and no PTX-only fallback.
+ARG CMAKE_CUDA_ARCHITECTURES="70;86"
 ENV DEBIAN_FRONTEND=noninteractive
 ENV CMAKE_CUDA_ARCHITECTURES=${CMAKE_CUDA_ARCHITECTURES}
 ENV CCACHE_DIR=/ccache
 ENV CCACHE_MAXSIZE=2G
 ENV PATH="/usr/lib/ccache:${PATH}"
 
-# NCCL is pinned to the CUDA 13.0 build on purpose. The base image's apt
-# pin resolves libnccl2 to 2.28.3-1+cuda13.0, while the UNVERSIONED
-# libnccl-dev resolves to the newest one in the repo (2.32.7-1+cuda13.5),
-# whose strict dependency on libnccl2 (= 2.32.7-1+cuda13.5) then conflicts
-# with the pinned runtime ("Unable to correct problems, you have held broken
-# packages"). The NCCL that ships in the image has to be the one built
-# against the same CUDA minor as the image - it is also the one whose
-# multi-GPU (P2P) kernels match the R580 driver we pair this image with.
+# NCCL is pinned to the CUDA 12.9 build on purpose. The base image's apt
+# pin resolves libnccl2 to the version that shipped with CUDA 12.9, while the
+# UNVERSIONED libnccl-dev resolves to the newest one in the repo
+# (2.32.7-1+cuda12.9), whose strict dependency on libnccl2
+# (= 2.32.7-1+cuda12.9) then conflicts with the pinned runtime ("Unable to
+# correct problems, you have held broken packages"). Both are pinned to the
+# same version here, so runtime and headers always match. 2.32.7-1+cuda12.9
+# is the newest NCCL built for CUDA 12.9 - the last CUDA 12 line - so this
+# pin cannot rot. It is also the NCCL whose multi-GPU (P2P) kernels match
+# the R580 driver we pair this image with.
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     apt-get update && apt-get install -y --no-install-recommends \
     build-essential cmake git python3 python3-pip libssl-dev \
     curl ca-certificates ccache make wget \
     gcc-14 g++-14 \
-    libnccl2=2.28.3-1+cuda13.0 libnccl-dev=2.28.3-1+cuda13.0 \
+    libnccl2=2.32.7-1+cuda12.9 libnccl-dev=2.32.7-1+cuda12.9 \
     libvulkan-dev glslang-tools spirv-tools vulkan-validationlayers glslc \
     spirv-headers \
     && rm -rf /var/lib/apt/lists/*
@@ -325,8 +322,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         echo "INCLUDE_SGLANG=0 -> skipping SGLang install (empty venv placeholder)"; \
     fi
 
-# Build Strata: native C++/CUDA Qwen engine (sm_75 + sm_86: the Tesla A2 pair
-# and, under volta-forever, the Tesla V100) + the Python venv.
+# Build Strata: native C++/CUDA Qwen engine (sm_70 + sm_86: the Tesla V100 and
+# the Tesla A2 pair) + the Python venv.
 # No torch, no CUDA pip wheels - the engine links this image's CUDA libs, so
 # the image delta is ~1 GB (vs ~30 GB for the SGLang venv). Compiled here like
 # llama.cpp; the runtime only executes the binary.
@@ -404,35 +401,12 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
            chmod 755 /usr/local/bin/hs-decide-serve; \
        fi
 
-# Fetch volta-forever (VF): the compatibility layer that lets CUDA 13
-# programs (built for sm_75 and later, with no code for sm_70) run on a
-# Tesla V100 through the R580 driver. VF ships as a prebuilt release, so this
-# stage only downloads it, checks its SHA-256 and unpacks it.
-#
-# The CUDA 12.9.2 libraries VF needs are downloaded by `vf fetch` (NVIDIA's
-# public archives). That step is best effort: a failure leaves a usable
-# launcher and `vf fetch` can be run again inside the running container.
-FROM ubuntu:24.04 AS vf-build
-ARG INCLUDE_VF=1
-ARG VF_VERSION=0.1.7
-COPY install-vf.sh /build/
-RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
-    apt-get update && apt-get install -y --no-install-recommends \
-        python3 curl ca-certificates tar xz-utils \
-    && rm -rf /var/lib/apt/lists/* \
-    && if [ "$INCLUDE_VF" = "1" ]; then \
-           VF_PREFIX=/opt/volta-forever bash /build/install-vf.sh "${VF_VERSION}"; \
-       else \
-           echo "INCLUDE_VF=0 -> skipping volta-forever"; \
-           mkdir -p /opt/volta-forever; \
-       fi
-
 # Runtime
 
-FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04 AS runtime
+FROM nvidia/cuda:12.9.1-runtime-ubuntu24.04 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
-ENV LD_LIBRARY_PATH="/usr/local/cuda/lib64:/usr/local/cuda-12.8/targets/x86_64-linux/lib:${LD_LIBRARY_PATH}"
+ENV LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH}"
 ENV PATH="/usr/local/cuda/bin:/usr/local/bin:${PATH}"
 
 # Component toggles (re-declared from the global scope) + version tracking
@@ -450,7 +424,6 @@ ARG STRATA_BUILD_ENGINE=1
 ARG INCLUDE_Q4LITE=1
 ARG INCLUDE_SD=0
 ARG INCLUDE_HSDECIDE=0
-ARG INCLUDE_VF=1
 ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     INCLUDE_AUDIOCPP=${INCLUDE_AUDIOCPP} \
     INCLUDE_LLAMA_SWAP=${INCLUDE_LLAMA_SWAP} \
@@ -460,13 +433,11 @@ ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     INCLUDE_STRATA=${INCLUDE_STRATA} \
     INCLUDE_Q4LITE=${INCLUDE_Q4LITE} \
     INCLUDE_SD=${INCLUDE_SD} \
-    INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE} \
-    INCLUDE_VF=${INCLUDE_VF}
+    INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}
 ARG LLAMA_COMMIT_HASH=unknown
 ARG AUDIOCPP_COMMIT_HASH=unknown
 ARG STRATA_COMMIT_HASH=unknown
 ARG SD_COMMIT_HASH=master
-ARG VF_VERSION=0.1.7
 ARG RUN_UID=0
 
 # System packages + NVIDIA CUDA toolchain, in ONE apt RUN (used to be four
@@ -485,16 +456,13 @@ ARG RUN_UID=0
 # vLLM's fp8 KV cache (--kv-cache-dtype fp8) relies on FlashInfer, which
 # JIT-compiles CUDA kernels at runtime.  That needs nvcc + CUDA headers,
 # which the runtime image does not ship.  Add NVIDIA's CUDA apt repo and
-# install the CUDA 13.0 toolkit subset (the base image is 13.0.3, so the
-# packages must match it - a 13-3 toolkit here would mix runtimes).
-#   cuda-nvcc-13-0 pulls in cuda-cudart-dev-13-0, libnvvm-13-0,
-#   cuda-cudart-13-0 and libnvptxcompiler-13-0 automatically; cuda-driver-dev
+# install the CUDA 12.9 toolkit subset (the base image is 12.9.1, so the
+# packages must match it - a 12-8 toolkit here would mix runtimes).
+#   cuda-nvcc-12-9 pulls in cuda-cudart-dev-12-9, libnvvm-12-9,
+#   cuda-cudart-12-9 and libnvptxcompiler-12-9 automatically; cuda-driver-dev
 #   provides cuda.h for FlashInfer JIT compilation.
-#   cuda-cudart-12-8 provides libcudart.so.12, which vLLM 0.27.1's pinned
-#   torchaudio==2.11.0 (a CUDA 12 build) needs at import time; the CUDA 13.0
-#   runtime image only ships libcudart.so.13.
-#   xz-utils is what volta-forever's `vf fetch` unpacks its CUDA 12.9.2
-#   libraries with (it runs inside the container, not at build time).
+#   The base image already ships libcudart.so.12, which vLLM's pinned
+#   torchaudio (a CUDA 12 build) needs at import time.
 #
 # libatomic1 is only needed by the Strata engine, so it is guarded by
 # INCLUDE_STRATA.
@@ -512,7 +480,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     && dpkg -i /tmp/cuda-keyring.deb \
     && rm -f /tmp/cuda-keyring.deb \
     && apt-get update \
-    && apt-get install -y --no-install-recommends cuda-nvcc-13-0 cuda-driver-dev-13-0 cuda-cudart-12-8 xz-utils \
+    && apt-get install -y --no-install-recommends cuda-nvcc-12-9 cuda-driver-dev-12-9 \
     && if [ "$INCLUDE_STRATA" = "1" ]; then \
            apt-get install -y --no-install-recommends libatomic1; \
        fi \
@@ -590,16 +558,6 @@ RUN mkdir -p /usr/local/cuda/include && \
 COPY --from=strata-build /install/strata /opt/strata
 COPY strata-first-setup.sh /opt/strata/first-setup.sh
 
-# Copy volta-forever (VF): the Volta compatibility layer for CUDA 13
-# programs. It is present but NOT active - the container still runs the A2
-# cards natively; a V100 needs "vf <command>" in front of the program.
-COPY --from=vf-build /opt/volta-forever/ /opt/volta-forever/
-RUN if [ "$INCLUDE_VF" = "1" ]; then \
-        ln -sfn /opt/volta-forever/volta-forever-${VF_VERSION}-linux-x86_64/bin/vf /usr/local/bin/vf && \
-        ln -sfn /opt/volta-forever/volta-forever-${VF_VERSION}-linux-x86_64/bin/volta-forever /usr/local/bin/volta-forever && \
-        vf version || echo "WARN: volta-forever is present but did not report its version"; \
-    fi
-
 # Copy stable-diffusion.cpp binaries + shared libs (only when INCLUDE_SD=1;
 # otherwise both source dirs are empty placeholders and these are no-ops).
 COPY --from=sd-build /install/bin/ /usr/local/bin/
@@ -653,7 +611,7 @@ RUN cp /tmp/config.example.yaml /etc/llama-swap/config/config.yaml && \
 RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     if [ "$INCLUDE_AUDIOCPP" = "1" ]; then echo "audio.cpp: ${AUDIOCPP_COMMIT_HASH}" >> /versions.txt; else echo "audio.cpp: disabled (INCLUDE_AUDIOCPP=0)" >> /versions.txt; fi && \
     echo "llama-swap: $(cat /tmp/llama-swap-version)" >> /versions.txt && \
-    echo "cuda_version: 13.0.3" >> /versions.txt && \
+    echo "cuda_version: 12.9.1" >> /versions.txt && \
     if [ "$INCLUDE_VLLM" = "1" ]; then \
         echo "vllm: $(/opt/vllm-venv/bin/python -c 'import vllm; print(vllm.__version__)' 2>/dev/null || echo 'installed')" >> /versions.txt; \
         if [ "$INCLUDE_VLLM_OMNI" = "1" ]; then \
@@ -671,7 +629,7 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
         echo "sglang: disabled (INCLUDE_SGLANG=0)" >> /versions.txt; \
     fi && \
     if [ "$INCLUDE_STRATA" = "1" ]; then \
-        echo "strata: ${STRATA_COMMIT_HASH} (engine arch ${CMAKE_CUDA_ARCHITECTURES:-75;86})" >> /versions.txt; \
+        echo "strata: ${STRATA_COMMIT_HASH} (engine arch ${CMAKE_CUDA_ARCHITECTURES:-70;86})" >> /versions.txt; \
         if [ -x /opt/strata/terminal/engine/strata-split ]; then \
             echo "strata-split: built (2 cards)" >> /versions.txt; \
         else \
@@ -699,15 +657,10 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     else \
         echo "hs-decide: disabled (INCLUDE_HSDECIDE=0)" >> /versions.txt; \
     fi && \
-    if [ "$INCLUDE_VF" = "1" ]; then \
-        echo "volta-forever: ${VF_VERSION} (Volta compatibility layer, /opt/volta-forever; needs the R580 driver)" >> /versions.txt; \
-    else \
-        echo "volta-forever: disabled (INCLUDE_VF=0)" >> /versions.txt; \
-    fi && \
     echo "build_timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> /versions.txt
 
 RUN mkdir -p /models && chown ${RUN_UID}:${RUN_UID} /models && \
-    chmod -R a+rX /opt/vllm-venv /opt/sglang-venv /opt/strata /opt/volta-forever
+    chmod -R a+rX /opt/vllm-venv /opt/sglang-venv /opt/strata
 WORKDIR /models
 USER ${RUN_UID}
 ENTRYPOINT ["llama-swap"]
@@ -732,8 +685,6 @@ ARG INCLUDE_VLLM=0
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_SD=0
 ARG INCLUDE_HSDECIDE=0
-ARG INCLUDE_VF=1
-ARG VF_VERSION=0.1.7
 RUN set -e; \
     if [ "$INCLUDE_LLAMA_SWAP" = "1" ]; then \
         command -v llama-swap >/dev/null || { echo "verify: llama-swap MISSING" >&2; exit 1; }; \
@@ -774,11 +725,6 @@ RUN set -e; \
             test -x /opt/strata/terminal/engine/strata-vision-cpu \
                 || { echo "verify: strata-vision-cpu MISSING" >&2; exit 1; }; \
         fi; \
-    fi; \
-    if [ "$INCLUDE_VF" = "1" ]; then \
-        test -x /opt/volta-forever/volta-forever-${VF_VERSION}-linux-x86_64/bin/vf \
-            || { echo "verify: volta-forever launcher MISSING" >&2; exit 1; }; \
-        echo "verify: volta-forever present (opt-in at runtime)"; \
     fi; \
     if [ "$INCLUDE_HSDECIDE" = "1" ]; then \
         test -x /usr/local/bin/hs-decide-serve || { echo "verify: hs-decide-serve MISSING" >&2; exit 1; }; \

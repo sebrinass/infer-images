@@ -90,11 +90,6 @@ on:
         type: boolean
         required: false
         default: true
-      include_vf:
-        description: "Include volta-forever (Volta compatibility layer for CUDA 13 programs; present but not active)"
-        type: boolean
-        required: false
-        default: true
       build_rootless:
         description: "Removed 2026-12-09 (the re-chown cost a full extra ~20 GB layer); ignored"
         type: boolean
@@ -255,10 +250,6 @@ jobs:
           INCLUDE_HSDECIDE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_hsdecide == true) && '1' || '0' }}
           # audio.cpp is part of the default image (default-on, like SD).
           INCLUDE_AUDIOCPP: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_audiocpp == true) && '1' || '0' }}
-          # volta-forever: the Volta compatibility layer for CUDA 13 programs.
-          # It is present in the image but NOT active - a V100 needs
-          # "vf <command>" in front of the program.
-          INCLUDE_VF: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_vf == true) && '1' || '0' }}
           # One rolling tag for the only consumer (the Llama-Swap container
           # tracks :latest). The channel changes what goes INTO the image, not
           # the tag name, so the container never has to be touched.

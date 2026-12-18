@@ -7,9 +7,10 @@ build.
     docker pull ghcr.io/sebrinass/infer-images:latest
 
 The image carries CUDA and Vulkan backends, llama.cpp, llama-swap, Strata
-(runtime + main engine + q4_lite), stable-diffusion.cpp, audio.cpp,
-hs-decide and volta-forever (the Volta compatibility layer) by default;
-vLLM, vLLM-Omni and SGLang are placeholders that are not built.
+(runtime + main engine + q4_lite), stable-diffusion.cpp, audio.cpp and
+hs-decide by default; vLLM, vLLM-Omni and SGLang are placeholders that are
+not built. The CUDA base is 12.9.1, compiled for sm_70 (Tesla V100) and
+sm_86 (Tesla A2); vLLM/SGLang keep their own CUDA 13 stage.
 Individual components are toggled with `INCLUDE_*` build args - see
 `docker/unified/README.md`.
 

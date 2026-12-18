@@ -346,8 +346,10 @@ fi
 #     (`strata` built for q4_lite + `strata-q4-lite`, engine/src/q4lite - its own
 #     CMake project the main one never builds). Strata ships that pair as a signed
 #     package in every release, so fetch it from the tag the engine came from:
-#     no second geometry compile, no pin, and the package carries sm_86 machine
-#     code (tools/packaging/build_cuda_linux.sh: cuda13 = 75;86;89;120).
+#     no second geometry compile, no pin, and the package carries the machine
+#     code of this CUDA major. The cuda12 flavor is the one with sm_70 code -
+#     what the V100 needs (CUDA 13 dropped Volta, so the cuda13 flavor cannot
+#     carry it). The flavor follows the base image's CUDA major (cudamajor).
 #     Where the runtime looks: components/shapes/<shape>/engine/<folder>/ - beside
 #     components/engine/, never inside it (shape_engine.py refuses a copy there).
 #     The run config's "exe": "component:strata-q4-lite" resolves to the package's

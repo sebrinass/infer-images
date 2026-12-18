@@ -3,22 +3,23 @@
 These scripts create a custom llama-swap container. Every component can be
 left out of the build to shrink the image. The default set is llama.cpp +
 llama-swap + Strata (runtime, main engine, q4_lite) + stable-diffusion.cpp +
-audio.cpp + volta-forever; vLLM, vLLM-Omni and SGLang are kept as
+audio.cpp; vLLM, vLLM-Omni and SGLang are kept as
 placeholders (the code is ready, the components are not built).
 
 - llama-server for LLMs, rerank and embedding model support (CUDA + Vulkan dual backend, runs on NVIDIA/AMD/Intel GPUs) — `--no-llama`
 - audiocpp_server for TTS and ASR (opt-in) — `--audiocpp` / `--no-audiocpp`
 - vLLM for OpenAI-compatible high-throughput serving — **placeholder**
-  (`INCLUDE_VLLM=0` since 2026-12-18; the install code is ready, torch index
-  cu130 to match the CUDA 13.0 base image). Nothing in the live config needs
-  it: hs-decide brings its own CUDA torch now
+  (`INCLUDE_VLLM=0` since 2026-12-18; the install code is ready in its own
+  CUDA 13.0 stage, which does not serve the V100 and is therefore left
+  alone). Nothing in the live config needs it: hs-decide brings its own CUDA
+  torch now
 - SGLang (isolated venv, **placeholder** for the same reason) — `--sglang` / `--no-sglang` (~9.5 GB)
 - Strata is three separable pieces (2026-12-09):
   - the terminal runtime (`INCLUDE_STRATA_RUNTIME`, ~1 GB with the Python
     server environment) — every shape needs it;
   - the main engine, i.e. the Qwen3.8-Flash-Next shape (`STRATA_BUILD_ENGINE`,
     `--strata-engine` / `--no-strata-engine`) — compiled from the latest Strata
-    release tag, ~20 min of CUDA (sm_75 + sm_86 since 2026-12-18). Default-on
+    release tag, ~20 min of CUDA (sm_70 + sm_86 since 2026-12-19). Default-on
     for push and scheduled builds;
   - Qwen4-35B-A3B (`INCLUDE_Q4LITE`, `--q4lite` / `--no-q4lite`) — the signed
     q4_lite package from that same release, no compile.
@@ -59,7 +60,7 @@ Switches are also available as `INCLUDE_*` env vars (`INCLUDE_SGLANG=1
 ./build-image.sh --cuda`) and, for manually-triggered CI runs, as
 workflow_dispatch checkboxes. Push/scheduled builds include the default set
 (llama.cpp, llama-swap, Strata runtime + main engine + q4_lite, SD, audio.cpp,
-hs-decide, volta-forever) and leave the placeholders out (vLLM, vLLM-Omni,
+hs-decide) and leave the placeholders out (vLLM, vLLM-Omni,
 SGLang).
 
 At build time the baked-in config has the entries of disabled components
@@ -69,21 +70,30 @@ A bind-mounted config is NOT touched — keep it in sync manually.
 
 ## Volta (Tesla V100) support
 
-**Added 2026-12-18, for the V100 v4 16GB this box is getting.**
+**Rewritten 2026-12-19, after the CUDA 13 engine turned out to be unable to
+run Qwen4-35B-A3B on a V100 at all.**
 
-- The base image is `nvidia/cuda:13.0.3` (devel + runtime). The V100 path
-  needs the **R580** driver, whose CUDA runtime ceiling is 13.0 - a newer
-  base image would not load under that driver.
-- Everything compiled here is built for **sm_75 + sm_86** (`CMAKE_CUDA_ARCHITECTURES="75;86"`,
-  turned into `75-real;86-real` plus `86-virtual` by the install scripts).
-  sm_86 is the Tesla A2 pair; sm_75 is what a V100 needs under
-  **volta-forever** (VF), which translates the sm_75 machine code back to the
-  card's real sm_70. CUDA 13 cannot compile sm_70 at all, which is exactly
-  why the translation layer is used.
-- **volta-forever** (`INCLUDE_VF=1`, default on) is installed to
-  `/opt/volta-forever`; `vf` is linked into `/usr/local/bin`. It is
-  **present but not active**: the A2 cards keep running natively, and a V100
-  needs `vf <command>` in front of the program. VF needs the R580 driver
-  (>= 580.178.04) and downloads its CUDA 12.9.2 libraries with `vf fetch`
-  (~1 GB) - if the build's fetch failed, run `vf fetch` in the container.
-- q4_lite stays the signed upstream package (it already carries sm_75).
+- The base image is **`nvidia/cuda:12.9.1`** (devel + runtime), pinned.
+  CUDA 12.9 is the LAST CUDA release that can still target sm_70 - CUDA 13
+  dropped Volta, Pascal and Maxwell - so it is the CUDA major that gives the
+  V100 real machine code with no translation layer. It runs fine on the
+  R580 driver, whose ceiling is 13.0.
+- Everything compiled here is built for **sm_70 + sm_86**
+  (`CMAKE_CUDA_ARCHITECTURES="70;86"`, turned into `70-real;86-real` plus
+  `86-virtual` by the install scripts): sm_70 is the Tesla V100, sm_86 is
+  the Tesla A2 pair. Nothing else is compiled - no sm_75, no sm_89.
+- **No volta-forever any more.** The VF compatibility layer was in the image
+  from 2026-12-18 to 2026-12-19, to translate CUDA 13 machine code back to
+  sm_70. It cannot work for the Strata engine: in the CUDA 13 build the int8
+  expert kernels carry a trap body for EVERY architecture (CUDA 13 cannot
+  compile sm_70, so there is no code to translate) and the PTX path fails as
+  well (CUDA 13's ptxas no longer accepts sm_70). It left the tree together
+  with the CUDA 13 base image.
+- The Strata q4_lite engine follows the base image's CUDA major, so the
+  build now fetches the **cuda12 flavor** of the signed upstream package
+  (same engine version, 0.1.83); that flavor is the one carrying sm_70 code.
+- **vLLM / SGLang keep their own CUDA 13.0 stage** (unchanged): they do not
+  serve the V100 - vLLM requires compute capability 7.5+ and SGLang's
+  supported list has no Volta - so they are A2-only and were left alone.
+  Switching one of them on inside the CUDA 12 runtime image is an open item
+  (its CUDA 13 torch wants a matching ptxas for Triton's JIT).

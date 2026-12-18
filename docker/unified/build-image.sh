@@ -37,12 +37,6 @@ INCLUDE_STRATA="${INCLUDE_STRATA:-1}"
 # Strata build already resolves (no second geometry compile). --no-q4lite for an
 # offline runner or a release whose feed has no q4_lite package for the CUDA major.
 INCLUDE_Q4LITE="${INCLUDE_Q4LITE:-1}"
-# volta-forever (VF): the compatibility layer that lets CUDA 13 programs
-# (built for sm_75 and later) run on a Tesla V100 through the R580 driver.
-# It ships prebuilt, so the build only downloads it. It is present in the
-# image but not active: a V100 needs "vf <command>" in front of the program.
-INCLUDE_VF="${INCLUDE_VF:-1}"
-VF_VERSION="${VF_VERSION:-0.1.7}"
 INCLUDE_STRATA_RUNTIME="${INCLUDE_STRATA_RUNTIME:-1}"
 STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE:-1}"
 # SD is opt-in (default off): nothing is built unless explicitly requested.
@@ -124,21 +118,15 @@ for arg in "$@"; do
         --hsdecide)
             INCLUDE_HSDECIDE=1
             ;;
-        --vf)
-            INCLUDE_VF=1
-            ;;
-        --no-vf)
-            INCLUDE_VF=0
-            ;;
         --help|-h)
-            echo "Usage: ./build-image.sh [--cuda] [--no-cache] [--no-llama] [--no-audiocpp] [--audiocpp] [--no-llama-swap] [--no-vllm] [--sglang] [--no-sglang] [--no-strata] [--vllm-omni] [--sd] [--hsdecide] [--vf] [--no-vf]"
+            echo "Usage: ./build-image.sh [--cuda] [--no-cache] [--no-llama] [--no-audiocpp] [--audiocpp] [--no-llama-swap] [--no-vllm] [--sglang] [--no-sglang] [--no-strata] [--vllm-omni] [--sd] [--hsdecide]"
             echo ""
             echo "Options:"
             echo "  --cuda      Build the unified CUDA image (default)"
             echo "  --no-cache  Force rebuild without using Docker cache"
             echo "  --help, -h  Show this help message"
             echo ""
-            echo "Component switches (default: llama.cpp + llama-swap + Strata Qwen + SD + audio.cpp + volta-forever; vLLM, vLLM-Omni and SGLang are placeholders and stay off):"
+            echo "Component switches (default: llama.cpp + llama-swap + Strata Qwen + SD + audio.cpp; vLLM, vLLM-Omni and SGLang are placeholders and stay off):"
             echo "  --no-llama       Skip llama.cpp (CUDA+Vulkan build, slowest stage)"
             echo "  --no-audiocpp    Skip audio.cpp (TTS/ASR binaries + model_specs)"
             echo "  --audiocpp       Opt IN to audio.cpp"
@@ -151,8 +139,6 @@ for arg in "$@"; do
             echo "  --no-q4lite      Skip Qwen4-35B-A3B's q4_lite engine (requires Strata)"
             echo "  --vllm-omni      Opt IN to vLLM-Omni (version auto-aligned to the vLLM line)"
             echo "  --sd             Opt IN to stable-diffusion.cpp (off by default)"
-            echo "  --vf             Include volta-forever (Volta compatibility layer; already the default)"
-            echo "  --no-vf          Skip volta-forever (everything else stays as it is)"
             echo "  --strata-engine  Compile the Strata main engine (Qwen3.8-Flash-Next shape)"
             echo "  --no-strata-engine  Skip that compile: Qwen4 q4_lite only (default: on)"
             echo ""
@@ -423,14 +409,6 @@ else
     fi
 fi
 
-# volta-forever ships as a prebuilt release, so there is nothing to resolve:
-# the install script downloads the version it is given.
-if [[ "$INCLUDE_VF" != "1" ]]; then
-    echo "volta-forever: skipped (INCLUDE_VF=0)"
-    VF_VERSION="disabled"
-else
-    echo "volta-forever: release ${VF_VERSION}"
-fi
 # Resolve latest vLLM, aligned vLLM-Omni and SGLang versions from PyPI at
 # build time. Injecting the version strings as build-args forces BuildKit to
 # re-run the uv install layers whenever a version changes, avoiding stale
@@ -528,7 +506,6 @@ for pair in "llama.cpp:${INCLUDE_LLAMA}" \
             "Strata runtime:${INCLUDE_STRATA_RUNTIME}" \
             "Strata engine:${STRATA_BUILD_ENGINE}" \
             "Qwen4-35B-A3B:${INCLUDE_Q4LITE}" \
-            "volta-forever:${INCLUDE_VF}" \
             "stable-diffusion.cpp:${INCLUDE_SD}" \
             "hs-decide:${INCLUDE_HSDECIDE}"; do
     name="${pair%%:*}"
@@ -561,8 +538,6 @@ BUILD_ARGS=(
     --build-arg "INCLUDE_STRATA_RUNTIME=${INCLUDE_STRATA_RUNTIME}"
     --build-arg "STRATA_BUILD_ENGINE=${STRATA_BUILD_ENGINE}"
     --build-arg "INCLUDE_Q4LITE=${INCLUDE_Q4LITE}" \
-    --build-arg "INCLUDE_VF=${INCLUDE_VF}"
-    --build-arg "VF_VERSION=${VF_VERSION}"
     --build-arg "INCLUDE_SD=${INCLUDE_SD}"
     --build-arg "INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}"
     --build-arg "HSDECIDE_SHIM_REF=${HSDECIDE_SHIM_REF}"
@@ -654,7 +629,6 @@ if ! docker run --rm --entrypoint bash \
     -e INCLUDE_SGLANG="$INCLUDE_SGLANG" -e INCLUDE_STRATA="$INCLUDE_STRATA" \
     -e INCLUDE_STRATA_RUNTIME="$INCLUDE_STRATA_RUNTIME" -e STRATA_BUILD_ENGINE="$STRATA_BUILD_ENGINE" \
     -e INCLUDE_Q4LITE="$INCLUDE_Q4LITE" \
-    -e INCLUDE_VF="$INCLUDE_VF" -e VF_VERSION="$VF_VERSION" \
     "${DOCKER_IMAGE_TAG}" -c '
     set -e
     echo "--- nvcc ---"
@@ -741,14 +715,6 @@ if ! docker run --rm --entrypoint bash \
     else
         echo "strata: disabled (INCLUDE_STRATA=0)"
     fi
-    echo "--- volta-forever ---"
-    if [ "$INCLUDE_VF" = "1" ]; then
-        test -x /opt/volta-forever/volta-forever-$VF_VERSION-linux-x86_64/bin/vf
-        test -x /usr/local/bin/vf && echo "vf launcher linked"
-        echo "volta-forever present: /opt/volta-forever/volta-forever-$VF_VERSION-linux-x86_64"
-    else
-        echo "volta-forever: disabled (INCLUDE_VF=0)"
-    fi
     echo "--- libvulkan_intel.so linked deps ---"
     if ldd /usr/lib/x86_64-linux-gnu/libvulkan_intel.so | grep -qi "not found"; then
         echo "ERROR: libvulkan_intel.so has missing shared library deps" >&2
@@ -777,7 +743,6 @@ echo "  llama.cpp:            ${LLAMA_HASH}"
 echo "  audio.cpp:            ${AUDIOCPP_HASH}"
 echo "  llama-swap:           $(docker run --rm --entrypoint cat "${DOCKER_IMAGE_TAG}" /versions.txt | grep llama-swap | cut -d' ' -f2-)"
 echo "  strata:               $(docker run --rm --entrypoint cat "${DOCKER_IMAGE_TAG}" /versions.txt | grep '^strata:' | cut -d' ' -f2-)"
-echo "  volta-forever:        $(docker run --rm --entrypoint cat "${DOCKER_IMAGE_TAG}" /versions.txt | grep '^volta-forever:' | cut -d' ' -f2-)"
 echo ""
 echo "Run with:"
 echo "  docker run -it --rm --gpus all ${DOCKER_IMAGE_TAG}"
