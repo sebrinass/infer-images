@@ -201,8 +201,18 @@ resolve_ref() {
         return
     fi
 
-    # Try tag then branch (exact match)
+    # Try tag then branch (exact match). An annotated tag has two refs:
+    # refs/tags/X is the tag OBJECT, refs/tags/X^{} is the commit it peels to.
+    # Only the peeled commit can be fetched (`git fetch --depth=1 <tag sha>`
+    # fails), so it wins whenever the remote publishes one. llama.cpp and
+    # audio.cpp both tag annotated releases.
     local hash
+    local peeled
+    peeled=$(git ls-remote "${repo_url}" "refs/tags/${ref}^{}" 2>/dev/null | head -1 | cut -f1)
+    if [[ -n "${peeled}" ]]; then
+        echo "${peeled}"
+        return
+    fi
     hash=$(git ls-remote "${repo_url}" "refs/tags/${ref}" "refs/heads/${ref}" 2>/dev/null | head -1 | cut -f1)
     if [[ -n "${hash}" ]]; then
         echo "${hash}"
@@ -296,36 +306,115 @@ echo "llama-swap Unified Build (${BACKEND})"
 echo "=========================================="
 echo ""
 
-# Resolve llama.cpp ref (skipped entirely when the component is disabled)
+# Resolve the tag of a repo's newest *stable* GitHub release.
+# mode=latest: releases/latest (llama.cpp ships plain semver tags only).
+# mode=pure:   the newest release whose tag is a bare version (v1.2.3, no
+#              suffix). audio.cpp publishes feature variants such as
+#              v0.9.8-mr3-acemusic that are newer than v0.9.8 and must never
+#              become the default; those are skipped.
+# Run #99 (2026-11-04): anonymous api.github.com calls from shared Actions
+# runner IPs get random 403 rate-limits, so authenticate with GITHUB_TOKEN
+# (the workflow passes it) and retry like resolve_latest_strata_release().
+# Prints nothing on failure; the caller falls back to the branch HEAD.
+resolve_latest_release_tag() {
+    local repo="$1"
+    local mode="${2:-latest}"
+    local tag="" _try _url _auth=()
+    if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+        _auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    fi
+    for _try in 1 2 3; do
+        if [[ "${mode}" == "pure" ]]; then
+            # Newest first; take the first tag that is a bare version.
+            _url="https://api.github.com/repos/${repo}/releases?per_page=30"
+            tag=$(curl -fsSL "${_auth[@]}" "${_url}" 2>/dev/null \
+                | tr ',' '\n' \
+                | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' \
+                | grep -E '^v?[0-9]+(\.[0-9]+)*$' \
+                | head -1) || tag=""
+        else
+            _url="https://api.github.com/repos/${repo}/releases/latest"
+            tag=$(curl -fsSL "${_auth[@]}" "${_url}" 2>/dev/null \
+                | tr ',' '\n' \
+                | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' \
+                | head -1) || tag=""
+        fi
+        [[ -n "${tag}" ]] && break
+        echo "WARN: resolve latest release tag for ${repo} failed (attempt ${_try}/3), retrying" >&2
+        sleep 10
+    done
+    echo "${tag}"
+}
+
+# Resolve llama.cpp ref (skipped entirely when the component is disabled).
+# Unpinned builds follow llama.cpp's newest stable release instead of master
+# HEAD, so every build names a version. LLAMA_REF still pins explicitly; the
+# workflow seeds LLAMA_REF=master for push/schedule builds, and a branch name
+# is the old "track HEAD" behaviour, so it counts as unpinned here.
 if [[ "$INCLUDE_LLAMA" != "1" ]]; then
     echo "llama.cpp: skipped (INCLUDE_LLAMA=0)"
     LLAMA_HASH="disabled"
-elif [[ -n "${LLAMA_REF:-}" ]]; then
-    LLAMA_HASH=$(resolve_ref "${LLAMA_REPO}" "${LLAMA_REF}") || exit 1
-    echo "llama.cpp: ${LLAMA_REF} -> ${LLAMA_HASH}"
 else
-    LLAMA_HASH=$(get_latest_hash "${LLAMA_REPO}")
-    if [[ -z "${LLAMA_HASH}" ]]; then
-        echo "ERROR: Could not determine latest commit for llama.cpp" >&2
-        exit 1
+    LLAMA_PIN="${LLAMA_REF:-}"
+    case "${LLAMA_PIN}" in
+        master|main|HEAD|latest) LLAMA_PIN="" ;;
+    esac
+    if [[ -n "${LLAMA_PIN}" ]]; then
+        LLAMA_HASH=$(resolve_ref "${LLAMA_REPO}" "${LLAMA_PIN}") || exit 1
+        echo "llama.cpp: ${LLAMA_PIN} -> ${LLAMA_HASH}"
+    else
+        LLAMA_RELEASE_TAG=$(resolve_latest_release_tag "ggml-org/llama.cpp" latest)
+        LLAMA_HASH=""
+        if [[ -n "${LLAMA_RELEASE_TAG}" ]]; then
+            LLAMA_HASH=$(resolve_ref "${LLAMA_REPO}" "${LLAMA_RELEASE_TAG}" 2>/dev/null) || LLAMA_HASH=""
+        fi
+        if [[ -n "${LLAMA_HASH}" ]]; then
+            echo "llama.cpp: release ${LLAMA_RELEASE_TAG} -> ${LLAMA_HASH}"
+        else
+            echo "WARN: could not resolve llama.cpp's latest release; falling back to the master HEAD (unpinned, not reproducible)." >&2
+            LLAMA_HASH=$(get_latest_hash "${LLAMA_REPO}")
+            if [[ -z "${LLAMA_HASH}" ]]; then
+                echo "ERROR: Could not determine latest commit for llama.cpp" >&2
+                exit 1
+            fi
+            echo "llama.cpp: latest HEAD: ${LLAMA_HASH} (release lookup failed)"
+        fi
     fi
-    echo "llama.cpp: latest HEAD: ${LLAMA_HASH}"
 fi
 
-# Resolve audio.cpp ref (skipped entirely when the component is disabled)
+# Resolve audio.cpp ref (skipped entirely when the component is disabled).
+# Same rule as llama.cpp, plus the pure-version filter: audio.cpp's newest
+# release is a feature variant (v0.9.8-mr3-acemusic), so the newest bare
+# version tag wins. AUDIOCPP_REF=main (the workflow default) counts as unpinned.
 if [[ "$INCLUDE_AUDIOCPP" != "1" ]]; then
     echo "audio.cpp: skipped (INCLUDE_AUDIOCPP=0)"
     AUDIOCPP_HASH="disabled"
-elif [[ -n "${AUDIOCPP_REF:-}" ]]; then
-    AUDIOCPP_HASH=$(resolve_ref "${AUDIOCPP_REPO}" "${AUDIOCPP_REF}") || exit 1
-    echo "audio.cpp: ${AUDIOCPP_REF} -> ${AUDIOCPP_HASH}"
 else
-    AUDIOCPP_HASH=$(get_latest_hash "${AUDIOCPP_REPO}")
-    if [[ -z "${AUDIOCPP_HASH}" ]]; then
-        echo "ERROR: Could not determine latest commit for audio.cpp" >&2
-        exit 1
+    AUDIOCPP_PIN="${AUDIOCPP_REF:-}"
+    case "${AUDIOCPP_PIN}" in
+        master|main|HEAD|latest) AUDIOCPP_PIN="" ;;
+    esac
+    if [[ -n "${AUDIOCPP_PIN}" ]]; then
+        AUDIOCPP_HASH=$(resolve_ref "${AUDIOCPP_REPO}" "${AUDIOCPP_PIN}") || exit 1
+        echo "audio.cpp: ${AUDIOCPP_PIN} -> ${AUDIOCPP_HASH}"
+    else
+        AUDIOCPP_RELEASE_TAG=$(resolve_latest_release_tag "0xShug0/audio.cpp" pure)
+        AUDIOCPP_HASH=""
+        if [[ -n "${AUDIOCPP_RELEASE_TAG}" ]]; then
+            AUDIOCPP_HASH=$(resolve_ref "${AUDIOCPP_REPO}" "${AUDIOCPP_RELEASE_TAG}" 2>/dev/null) || AUDIOCPP_HASH=""
+        fi
+        if [[ -n "${AUDIOCPP_HASH}" ]]; then
+            echo "audio.cpp: release ${AUDIOCPP_RELEASE_TAG} -> ${AUDIOCPP_HASH}"
+        else
+            echo "WARN: could not resolve audio.cpp's latest release; falling back to the main HEAD (unpinned, not reproducible)." >&2
+            AUDIOCPP_HASH=$(get_latest_hash "${AUDIOCPP_REPO}")
+            if [[ -z "${AUDIOCPP_HASH}" ]]; then
+                echo "ERROR: Could not determine latest commit for audio.cpp" >&2
+                exit 1
+            fi
+            echo "audio.cpp: latest HEAD: ${AUDIOCPP_HASH} (release lookup failed)"
+        fi
     fi
-    echo "audio.cpp: latest HEAD: ${AUDIOCPP_HASH}"
 fi
 
 # Resolve llama-swap ref (skipped entirely when the component is disabled)
