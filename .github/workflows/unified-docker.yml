@@ -2,6 +2,12 @@ name: Build Inference Images
 
 on:
   push:
+    # Only main pushes build and publish. A feature branch must not
+    # overwrite the tracked :latest tag - that tag is what the Unraid container
+    # pulls on its auto-update, so an experimental build pushed from a branch
+    # would ship itself to the consumer. Branch builds are manual
+    # (workflow_dispatch with the ref set to the branch).
+    branches: [main]
     paths:
       - "docker/unified/**"
       - ".github/workflows/unified-docker.yml"
@@ -27,6 +33,11 @@ on:
         description: "Strata ref override: 'latest' release, 'main' HEAD, tag or commit (empty = follow the channel)"
         required: false
         default: ""
+      include_q4lite_tp:
+        description: "Build the Qwen4 q4_lite shape as the TP engine (qwen4-tp, two-card tensor+expert parallel)"
+        type: boolean
+        required: false
+        default: true
       channel:
         description: "Image channel: 'stable' (upstream release tags) or 'nightly' (upstream HEAD)"
         type: choice
@@ -210,7 +221,11 @@ jobs:
           # the one consumer (the Llama-Swap container) never has to be touched.
           # On push/schedule the inputs are empty, so the default channel
           # (nightly) applies. strata_ref pins Strata explicitly.
-          STRATA_REF: ${{ inputs.strata_ref || (inputs.channel == 'stable' && 'latest' || 'main') }}
+          # The Qwen4 TP engine lives on a fork of upstream (upstream carries no
+          # EP2 at all), so the default ref is that fork's merged branch. The channel
+          # choice no longer drives STRATA_REF: stable/nightly only picks the vLLM
+          # wheel flavour now.
+          STRATA_REF: ${{ inputs.strata_ref || 'ep2-on-main' }}
           VLLM_NIGHTLY: ${{ inputs.channel == 'stable' && '0' || '1' }}
           # Authenticate the api.github.com release lookups in
           # build-image.sh - anonymous calls from shared runner IPs
@@ -240,13 +255,18 @@ jobs:
           # this repo's consumer actually runs is Qwen4-only, so the ~20 min
           # sm_86 CUDA compile of the Flash-Next shape is opt-in.
           STRATA_BUILD_ENGINE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_strata_engine == true) && '1' || '0' }}
-          # Qwen4-35B-A3B's q4_lite engine is ON for push/schedule builds like the
-          # rest of the default set; INCLUDE_STRATA=0 forces it off in the Dockerfile.
-          INCLUDE_Q4LITE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_q4lite == true) && '1' || '0' }}
-          # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) is ON for push/schedule builds
-          # like the rest of the default set; it comes from the same signed
-          # release package as the q4_lite shape, so it costs no compile time.
-          INCLUDE_NEMOCHONK: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_nemochonk == true) && '1' || '0' }}
+          # Qwen4-35B-A3B's q4_lite shape now comes from STRATA_BUILD_Q4LITE_TP
+          # (compiled here, carrying the two-card tensor+expert parallel path),
+          # so the signed release package is OFF: the v0.2.35 feed carries no CUDA
+          # q4_lite package at all. Turn INCLUDE_Q4LITE on only for an offline runner
+          # that still has the signed package.
+          INCLUDE_Q4LITE: ${{ inputs.include_q4lite == true && '1' || '0' }}
+          # The Qwen4 TP engine: the q4_lite shape compiled from the same source
+          # tree as the main engine. Default on - it is what this image serves.
+          STRATA_BUILD_Q4LITE_TP: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_q4lite_tp == true) && '1' || '0' }}
+          # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) is OFF: this image serves the
+          # Qwen TP engine, and the shape package is a separate signed download.
+          INCLUDE_NEMOCHONK: ${{ inputs.include_nemochonk == true && '1' || '0' }}
           # SGLang is opt-in (vLLM covers the same models): only an explicit
           # `true` on a manual run enables it, push/schedule builds leave it out.
           INCLUDE_SGLANG: ${{ inputs.include_sglang == true && '1' || '0' }}

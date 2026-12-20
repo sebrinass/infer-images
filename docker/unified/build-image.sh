@@ -37,6 +37,11 @@ INCLUDE_STRATA="${INCLUDE_STRATA:-1}"
 # Strata build already resolves (no second geometry compile). --no-q4lite for an
 # offline runner or a release whose feed has no q4_lite package for the CUDA major.
 INCLUDE_Q4LITE="${INCLUDE_Q4LITE:-1}"
+# Qwen4-35B-A3B on the TP engine: the q4_lite shape COMPILED from the source
+# (the main engine built for that geometry) as qwen4-tp. It replaces the
+# signed release package (INCLUDE_Q4LITE), which no longer ships a CUDA
+# q4_lite package and never carried the tensor+expert parallel path.
+STRATA_BUILD_Q4LITE_TP="${STRATA_BUILD_Q4LITE_TP:-1}"
 # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) runs on the nemochonk geometry, a
 # program of its own (strata-nemochonk). It comes from the same signed release
 # package the Strata build already resolves, so it costs no compile time.
@@ -473,8 +478,13 @@ resolve_latest_strata_release() {
 # Resolve Strata ref. Always "latest" unless a caller overrides it: follow
 # Strata's newest GitHub release so every build (manual, push, and the 3-day
 # cron) picks up the current engine without anyone remembering to bump a pin.
-STRATA_REPO="https://github.com/Niko1221/Strata.git"
-STRATA_REF="${STRATA_REF:-latest}"
+# The Strata source this image builds from. It is a FORK, not upstream: the
+# Qwen4 TP engine (two-card tensor+expert parallelism) exists upstream only as
+# the community PR Niko1221/Strata#9420, merged onto upstream v0.2.35 on this
+# fork (branch ep2-on-main). The terminal/ tree comes from the same commit,
+# so the engine and the server never disagree (install-strata.sh hashes both).
+STRATA_REPO="${STRATA_REPO:-https://github.com/sebrinass/Strata.git}"
+STRATA_REF="${STRATA_REF:-ep2-on-main}"
 STRATA_RELEASE_TAG=""
 if [[ "$INCLUDE_STRATA" != "1" ]]; then
     echo "strata: skipped (INCLUDE_STRATA=0)"
@@ -610,7 +620,8 @@ for pair in "llama.cpp:${INCLUDE_LLAMA}" \
             "SGLang:${INCLUDE_SGLANG}" \
             "Strata runtime:${INCLUDE_STRATA_RUNTIME}" \
             "Strata engine:${STRATA_BUILD_ENGINE}" \
-            "Qwen4-35B-A3B:${INCLUDE_Q4LITE}" \
+            "Qwen4-35B-A3B (TP engine):${STRATA_BUILD_Q4LITE_TP}" \
+            "Qwen4-35B-A3B (release pkg):${INCLUDE_Q4LITE}" \
             "NemoChonk-Nano-95B-A7B:${INCLUDE_NEMOCHONK}" \
             "stable-diffusion.cpp:${INCLUDE_SD}" \
             "hs-decide:${INCLUDE_HSDECIDE}"; do
@@ -644,6 +655,7 @@ BUILD_ARGS=(
     --build-arg "INCLUDE_STRATA_RUNTIME=${INCLUDE_STRATA_RUNTIME}"
     --build-arg "STRATA_BUILD_ENGINE=${STRATA_BUILD_ENGINE}"
     --build-arg "INCLUDE_Q4LITE=${INCLUDE_Q4LITE}" \
+    --build-arg "STRATA_BUILD_Q4LITE_TP=${STRATA_BUILD_Q4LITE_TP}" \
     --build-arg "INCLUDE_NEMOCHONK=${INCLUDE_NEMOCHONK}" \
     --build-arg "INCLUDE_SD=${INCLUDE_SD}"
     --build-arg "INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}"
@@ -736,6 +748,7 @@ if ! docker run --rm --entrypoint bash \
     -e INCLUDE_SGLANG="$INCLUDE_SGLANG" -e INCLUDE_STRATA="$INCLUDE_STRATA" \
     -e INCLUDE_STRATA_RUNTIME="$INCLUDE_STRATA_RUNTIME" -e STRATA_BUILD_ENGINE="$STRATA_BUILD_ENGINE" \
     -e INCLUDE_Q4LITE="$INCLUDE_Q4LITE" \
+    -e STRATA_BUILD_Q4LITE_TP="$STRATA_BUILD_Q4LITE_TP" \
     -e INCLUDE_NEMOCHONK="$INCLUDE_NEMOCHONK" \
     "${DOCKER_IMAGE_TAG}" -c '
     set -e
@@ -807,6 +820,18 @@ if ! docker run --rm --entrypoint bash \
             ls -1 /opt/strata/terminal/engine/ | grep "^strata-vision" || true
         else
             echo "strata-vision: not built"
+        fi
+        if [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
+            q4tp_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-q4-lite\"))")
+            test -x "$q4tp_exe"
+            case "$(basename "$q4tp_exe")" in
+                qwen4-tp) ;;
+                *) echo "ERROR: expected the qwen4-tp program, got $(basename "$q4tp_exe")" >&2; exit 1 ;;
+            esac
+            echo "strata-q4-lite (TP): $q4tp_exe"
+            ls -1 "$(dirname "$q4tp_exe")"
+        else
+            echo "strata-q4-lite (TP): disabled (STRATA_BUILD_Q4LITE_TP=0)"
         fi
         if [ "$INCLUDE_Q4LITE" = "1" ]; then
             q4_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-q4-lite\", {\"backend\": \"cuda\"}))")

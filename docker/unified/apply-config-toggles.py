@@ -37,6 +37,8 @@ CONTENT_RULES = [
     ("/opt/vllm-venv", "INCLUDE_VLLM"),
     ("vllm serve", "INCLUDE_VLLM"),
     ("/opt/strata", "INCLUDE_STRATA"),
+    ("qwen4-tp", "STRATA_BUILD_Q4LITE_TP"),
+    ("strata-nemochonk", "INCLUDE_NEMOCHONK"),
     ("sd-server", "INCLUDE_SD"),
     ("sd-cli", "INCLUDE_SD"),
 ]

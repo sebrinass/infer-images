@@ -18,12 +18,20 @@ placeholders (the code is ready, the components are not built).
   - the terminal runtime (`INCLUDE_STRATA_RUNTIME`, ~1 GB with the Python
     server environment) — every shape needs it;
   - the main engine, i.e. the Qwen3.8-Flash-Next shape (`STRATA_BUILD_ENGINE`,
-    `--strata-engine` / `--no-strata-engine`) — compiled from the latest Strata
-    release tag, ~20 min of CUDA (sm_70 + sm_86 since 2026-12-19). Default-on
-    for push and scheduled builds;
-  - Qwen4-35B-A3B (`INCLUDE_Q4LITE`, `--q4lite` / `--no-q4lite`) — the signed
-    q4_lite package from that same release, no compile.
+    `--strata-engine` / `--no-strata-engine`) — compiled from source, ~20 min of
+    CUDA (sm_86 since 2026-12-21). Default-on for push and scheduled builds;
+  - Qwen4-35B-A3B on the **TP engine** (`STRATA_BUILD_Q4LITE_TP`) — the same
+    source tree compiled for the q4_lite geometry and staged as `qwen4-tp`,
+    carrying the two-card tensor+expert parallel path (EP2). Another ~20 min of
+    CUDA. Default-on;
+  - Qwen4-35B-A3B from the signed release package (`INCLUDE_Q4LITE`,
+    `--q4lite` / `--no-q4lite`) — OFF by default: the v0.2.35 feed carries no
+    CUDA q4_lite package, and no released binary has the TP path anyway.
   `--no-strata` remains the master switch and turns all three off.
+
+  The Strata source is a **fork** (`sebrinass/Strata`, branch `ep2-on-main`):
+  upstream carries no EP2 at all — the community PR Niko1221/Strata#9420 was
+  merged onto upstream v0.2.35 there. `STRATA_REF` in the workflow overrides it.
 - Strata's picture reader (`STRATA_BUILD_VISION`, `STRATA_BUILD_VISION_CUDA`):
   two programs in `/opt/strata/terminal/engine/`. `strata-vision` is the CUDA
   build (as in Strata's own release packages): `--gpu` reads pictures on the
@@ -68,32 +76,62 @@ commented out automatically (matched by what the entry's cmd invokes, not by
 its name), so the image config never references a binary that was left out.
 A bind-mounted config is NOT touched — keep it in sync manually.
 
-## Volta (Tesla V100) support
+## CUDA 13.5 and the A2 pair (sm_86)
 
-**Rewritten 2026-12-19, after the CUDA 13 engine turned out to be unable to
-run Qwen4-35B-A3B on a V100 at all.**
+**Rewritten 2026-12-21: the image moved to CUDA 13.5, sm_86 only.**
 
-- The base image is **`nvidia/cuda:12.9.1`** (devel + runtime), pinned.
-  CUDA 12.9 is the LAST CUDA release that can still target sm_70 - CUDA 13
-  dropped Volta, Pascal and Maxwell - so it is the CUDA major that gives the
-  V100 real machine code with no translation layer. It runs fine on the
-  R580 driver, whose ceiling is 13.0.
-- Everything compiled here is built for **sm_70 + sm_86**
-  (`CMAKE_CUDA_ARCHITECTURES="70;86"`, turned into `70-real;86-real` plus
-  `86-virtual` by the install scripts): sm_70 is the Tesla V100, sm_86 is
-  the Tesla A2 pair. Nothing else is compiled - no sm_75, no sm_89.
-- **No volta-forever any more.** The VF compatibility layer was in the image
-  from 2026-12-18 to 2026-12-19, to translate CUDA 13 machine code back to
-  sm_70. It cannot work for the Strata engine: in the CUDA 13 build the int8
-  expert kernels carry a trap body for EVERY architecture (CUDA 13 cannot
-  compile sm_70, so there is no code to translate) and the PTX path fails as
-  well (CUDA 13's ptxas no longer accepts sm_70). It left the tree together
-  with the CUDA 13 base image.
-- The Strata q4_lite engine follows the base image's CUDA major, so the
-  build now fetches the **cuda12 flavor** of the signed upstream package
-  (same engine version, 0.1.83); that flavor is the one carrying sm_70 code.
-- **vLLM / SGLang keep their own CUDA 13.0 stage** (unchanged): they do not
-  serve the V100 - vLLM requires compute capability 7.5+ and SGLang's
-  supported list has no Volta - so they are A2-only and were left alone.
-  Switching one of them on inside the CUDA 12 runtime image is an open item
-  (its CUDA 13 torch wants a matching ptxas for Triton's JIT).
+- The base image is **`nvidia/cuda:13.5.0`** (devel + runtime), pinned. Every
+  segment uses it now — builder, runtime, vLLM and SGLang — so the image ships
+  exactly one CUDA.
+- Everything compiled here is built for **sm_86 only**
+  (`CMAKE_CUDA_ARCHITECTURES="86"`, turned into `86-real` plus `86-virtual` by
+  the install scripts): sm_86 is the Tesla A2 pair. Nothing else is compiled -
+  no sm_70, no sm_75, no sm_89.
+- **The Tesla V100 (sm_70, Volta) is gone.** CUDA 13 dropped
+  Volta/Pascal/Maxwell, so the whole image had been pinned to CUDA 12.9 — the
+  last CUDA that can still target sm_70 — for the sake of that one card. With
+  it gone, the image runs the current CUDA instead. The CUDA 12.9 NVIDIA
+  compatibility layer that tried to translate CUDA 13 machine code back to
+  sm_70 is gone with it: it could not work for the Strata engine anyway (the
+  int8 expert kernels carry a trap body for every architecture under CUDA 13,
+  and ptxas no longer accepts sm_70).
+- **Driver:** CUDA 13.5 wants **R620 or newer** for its new features. Under the
+  CUDA 13.x minor-version compatibility rule an R580 driver still runs older
+  CUDA 13 applications, but pair this image with an R620-or-newer driver.
+- **NCCL** is pinned to `2.32.7-1+cuda13.5`, the newest NCCL built for CUDA
+  13.5.
+- vLLM and SGLang keep their own CUDA 13.5 stage. They are placeholders (off
+  by default), and the torch/torchaudio pairing they were solved for
+  (cu130/cu126) needs re-solving against the cu135 index before either is
+  turned on.
+
+## The Qwen4 TP engine (qwen4-tp)
+
+Qwen4-35B-A3B runs on the q4_lite geometry. This image **compiles** that
+shape from the same source tree as the main engine instead of downloading a
+signed package, and stages it as `qwen4-tp`:
+
+- the release feed stopped carrying a CUDA q4_lite package (v0.2.35 has HIP
+  and macOS builds only), so there was nothing left to download;
+- the **TP (tensor + expert parallel) path** — two cards working on every
+  layer instead of taking turns — only ever existed in source. It is the
+  community PR Niko1221/Strata#9420, merged onto upstream v0.2.35 on the fork
+  `sebrinass/Strata` (branch `ep2-on-main`).
+
+The program is staged through the same component packaging the release
+packages use, so a run config keeps naming `"exe": "component:strata-q4-lite"`
+and gets `qwen4-tp`.
+
+**Turning it on at runtime** is an environment variable in the run config:
+
+```yaml
+env:
+  - STRATA_EP2=1
+```
+
+**EP2 constraints** (the engine refuses to start otherwise): exactly **two**
+CUDA cards, **batch 1**, and no DFlash2 / `--layer-split` / `--peer-device` at
+the same time. P2P is not required — the engine probes it at startup and falls
+back to a host mailbox (measured 7.1 vs 8.4 us per all-reduce). EP2 also gives
+up the cross-card pipelined prefill, so long prompts prefill slower than the
+layer split does.

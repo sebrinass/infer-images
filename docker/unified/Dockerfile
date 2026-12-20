@@ -30,7 +30,7 @@
 # Usage:
 #   docker buildx build -t infer-images:latest .
 #   docker buildx build --build-arg INCLUDE_SGLANG=0 -t infer-images:latest .
-#   docker buildx build --build-arg CMAKE_CUDA_ARCHITECTURES="70;86" -t infer-images:latest .
+#   docker buildx build --build-arg CMAKE_CUDA_ARCHITECTURES="86" -t infer-images:latest .
 #
 # Disabling a component keeps the image valid: the matching build stage only
 # creates placeholder paths (empty /install/bin, empty venvs), so the runtime
@@ -70,25 +70,36 @@ ARG INCLUDE_SGLANG=0
 #                           Off = that shape is not shipped and ~20 min of CUDA
 #                           compile is skipped; the terminal runtime stays.
 #   INCLUDE_Q4LITE          Qwen4-35B-A3B's q4_lite shape, fetched as the signed
-#                           release package (no compile).
+#                           release package (no compile). OFF by default: the
+#                           release feed stopped carrying a CUDA q4_lite package,
+#                           and the TP engine below replaces it anyway.
+#   STRATA_BUILD_Q4LITE_TP  Qwen4-35B-A3B on the TP engine: the q4_lite shape
+#                           COMPILED from the same source tree as the main
+#                           engine (the main engine built for that geometry) and
+#                           staged as qwen4-tp. It carries the two-card
+#                           tensor+expert parallel path (EP2), which no released
+#                           binary has. Default on.
 # INCLUDE_STRATA stays the master switch: 0 turns the runtime and every shape
 # off with it.
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_STRATA_RUNTIME=1
 ARG STRATA_BUILD_ENGINE=1
 # Qwen4-35B-A3B runs on the q4_lite geometry, a SECOND program beside the engine
-# that engine/CMakeLists.txt does not build. Strata publishes that pair as a
-# signed package, so the build fetches it instead of compiling a second geometry
-# (~20 min of CUDA). The switch stays for an offline runner or a release whose
-# feed carries no q4_lite package for this CUDA major.
-ARG INCLUDE_Q4LITE=1
+# that engine/CMakeLists.txt does not build. Strata used to publish that pair as
+# a signed package and the build fetched it instead of compiling a second
+# geometry (~20 min of CUDA); the v0.2.35 feed carries no CUDA q4_lite package
+# any more, so the build compiles the shape itself (STRATA_BUILD_Q4LITE_TP) and
+# this switch stays for an offline runner that still wants the signed package.
+ARG INCLUDE_Q4LITE=0
+ARG STRATA_BUILD_Q4LITE_TP=1
 # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) runs on the nemochonk geometry, a
 # program of its own (strata-nemochonk) that the release ships as a signed
 # package. Upstream's fetch-engines.py does not know that shape, so the image
 # fetches it with its own fetch-nemochonk.py (same signed feed, same checks).
+# OFF by default: this image serves the Qwen TP engine, not Mistral 5 Nano.
 # The switch stays for a release whose feed carries no nemochonk package for
 # this CUDA major.
-ARG INCLUDE_NEMOCHONK=1
+ARG INCLUDE_NEMOCHONK=0
 # SD is opt-in: default 0 keeps the historical image contents (no SD).
 ARG INCLUDE_SD=0
 # hs-decide is opt-in: a 0.8B classifier for Hindsight's consolidation triage.
@@ -99,42 +110,44 @@ ARG INCLUDE_HSDECIDE=0
 # Vulkan SDK, so llama.cpp can be compiled with GGML_CUDA + GGML_VULKAN
 # enabled at the same time (dual backend).
 
-FROM nvidia/cuda:12.9.1-devel-ubuntu24.04 AS builder-base
+FROM nvidia/cuda:13.5.0-devel-ubuntu24.04 AS builder-base
 
-# 70;86 - sm_70 is the Tesla V100 (Volta), sm_86 is the Tesla A2 pair. CUDA
-# 12.9 is the LAST CUDA release that can still target sm_70 (CUDA 13 dropped
-# Volta/Pascal/Maxwell), so CUDA 12.9 is what gives the V100 real cubins with
-# no translation layer. The install scripts turn this into 70-real;86-real
-# plus 86-virtual, so both cards get real cubins and no PTX-only fallback.
-ARG CMAKE_CUDA_ARCHITECTURES="70;86"
+# 86 - sm_86 is the Tesla A2 pair, the only cards this image targets. The
+# Tesla V100 (sm_70, Volta) is gone: CUDA 13 dropped Volta/Pascal/Maxwell, and
+# keeping the V100 meant holding the whole image on CUDA 12.9, the last release
+# that can still target sm_70. The install scripts turn this into 86-real plus
+# 86-virtual, so the A2 pair gets real cubins and no PTX-only fallback.
+ARG CMAKE_CUDA_ARCHITECTURES="86"
 ENV DEBIAN_FRONTEND=noninteractive
 ENV CMAKE_CUDA_ARCHITECTURES=${CMAKE_CUDA_ARCHITECTURES}
 ENV CCACHE_DIR=/ccache
 ENV CCACHE_MAXSIZE=2G
 ENV PATH="/usr/lib/ccache:${PATH}"
 
-# NCCL is pinned to the CUDA 12.9 build on purpose. The base image's apt
-# pin resolves libnccl2 to the version that shipped with CUDA 12.9, while the
-# UNVERSIONED libnccl-dev resolves to the newest one in the repo
-# (2.32.7-1+cuda12.9), whose strict dependency on libnccl2
-# (= 2.32.7-1+cuda12.9) then conflicts with the pinned runtime ("Unable to
+# NCCL is pinned to the CUDA 13.5 build on purpose. The base image's apt
+# pin resolves libnccl2 to the version that shipped with CUDA 13.5, while the
+# UNVERSIONED libnccl-dev resolves to the newest one in the repo, whose strict
+# dependency on libnccl2 then conflicts with the pinned runtime ("Unable to
 # correct problems, you have held broken packages"). Both are pinned to the
-# same version here, so runtime and headers always match. 2.32.7-1+cuda12.9
-# is the newest NCCL built for CUDA 12.9 - the last CUDA 12 line - so this
-# pin cannot rot. It is also the NCCL whose multi-GPU (P2P) kernels match
-# the R580 driver we pair this image with.
+# same version here, so runtime and headers always match. 2.32.7-1+cuda13.5
+# is the newest NCCL built for CUDA 13.5, so this pin cannot rot.
 #
-# The 12.9.1 base image also HOLDS libnccl2/libnccl-dev, so moving them to
+# Driver: CUDA 13.5 needs R620 or newer for its new features; under the CUDA
+# 13.x minor-version compatibility rule an R580 driver still runs the older
+# CUDA 13 applications, but pair this image with an R620-or-newer driver.
+#
+# The 13.5.0 base image also HOLDS libnccl2/libnccl-dev, so moving them to
 # the pinned version needs --allow-change-held-packages. Without it apt
 # exits 100 with "Held packages were changed and -y was used without
 # --allow-change-held-packages". The pinned NCCL itself only needs
 # libc6/libgcc-s1/libstdc++6, so the upgrade is self-contained.
+#
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     apt-get update && apt-get install -y --no-install-recommends --allow-change-held-packages \
     build-essential cmake git python3 python3-pip libssl-dev \
     curl ca-certificates ccache make wget \
     gcc-14 g++-14 \
-    libnccl2=2.32.7-1+cuda12.9 libnccl-dev=2.32.7-1+cuda12.9 \
+    libnccl2=2.32.7-1+cuda13.5 libnccl-dev=2.32.7-1+cuda13.5 \
     libvulkan-dev glslang-tools spirv-tools vulkan-validationlayers glslc \
     spirv-headers \
     && rm -rf /var/lib/apt/lists/*
@@ -208,7 +221,7 @@ RUN if [ "$INCLUDE_LLAMA_SWAP" = "1" ]; then \
 # Uses prebuilt wheels via uv — no source compilation needed.
 # vLLM's kernels are precompiled; sm_86 (Ampere) is covered by default wheels.
 
-FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04 AS vllm-build
+FROM nvidia/cuda:13.5.0-runtime-ubuntu24.04 AS vllm-build
 
 ENV DEBIAN_FRONTEND=noninteractive
 # Placeholder (not built by default): the install below is ready for a
@@ -250,6 +263,11 @@ ARG VLLM_NIGHTLY=0
 #
 # vLLM 0.27+ pins torch==2.13.0 AND torchaudio==2.11.0.  The PyPI torch 2.13.0
 # wheel is a cu13 build, but torchaudio 2.11.0 only ships as a CUDA 12 build;
+# NOTE: the CUDA 13.x torch pairing below was solved for cu130/cu126. The base is
+# now 13.5.0, so if vLLM is ever turned on (INCLUDE_VLLM=1, off by default) the
+# torch/torchaudio pair has to be re-solved against the cu135 index before it
+# can be trusted. vLLM and SGLang are placeholders in this image, so nothing in
+# the default build touches this path.
 # installing both from PyPI makes torchaudio's _check_cuda_version() fail
 # ("PyTorch has CUDA 13.0 whereas TorchAudio has 12.8").  The matching pair
 # exists on the cu126 index as torch==2.13.0+cu126 / torchaudio==2.11.0+cu126
@@ -301,7 +319,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # latest PyPI release at build time (same "not locked" pattern as vLLM), so a
 # new upstream release automatically triggers a rebuild.
 
-FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04 AS sglang-build
+FROM nvidia/cuda:13.5.0-runtime-ubuntu24.04 AS sglang-build
 
 ENV DEBIAN_FRONTEND=noninteractive
 ARG INCLUDE_SGLANG=0
@@ -336,8 +354,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         echo "INCLUDE_SGLANG=0 -> skipping SGLang install (empty venv placeholder)"; \
     fi
 
-# Build Strata: native C++/CUDA Qwen engine (sm_70 + sm_86: the Tesla V100 and
-# the Tesla A2 pair) + the Python venv.
+# Build Strata: native C++/CUDA Qwen engine (sm_86: the Tesla A2 pair) + the
+# Python venv. Two engines come out of the same source tree: the flash_next
+# one (strata) and the q4_lite one for Qwen4-35B-A3B (qwen4-tp, carrying the
+# two-card tensor+expert parallel path).
 # No torch, no CUDA pip wheels - the engine links this image's CUDA libs, so
 # the image delta is ~1 GB (vs ~30 GB for the SGLang venv). Compiled here like
 # llama.cpp; the runtime only executes the binary.
@@ -354,8 +374,9 @@ ARG STRATA_RELEASE_TAG=""
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_STRATA_RUNTIME=1
 ARG STRATA_BUILD_ENGINE=1
-ARG INCLUDE_Q4LITE=1
-ARG INCLUDE_NEMOCHONK=1
+ARG INCLUDE_Q4LITE=0
+ARG STRATA_BUILD_Q4LITE_TP=1
+ARG INCLUDE_NEMOCHONK=0
 ARG STRATA_BUILD_VISION=1
 # The picture reader with the CUDA kernels (the GPU reader): Strata's own release
 # packages ship it that way. The CPU-only build stays beside it, so a run config
@@ -373,6 +394,7 @@ RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [
                STRATA_BUILD_SPLIT="${STRATA_BUILD_SPLIT}" \
                STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE}" STRATA_BUILD_RUNTIME="${INCLUDE_STRATA_RUNTIME}" \
                STRATA_BUILD_Q4LITE="${INCLUDE_Q4LITE}" \
+               STRATA_BUILD_Q4LITE_TP="${STRATA_BUILD_Q4LITE_TP}" \
                STRATA_BUILD_NEMOCHONK="${INCLUDE_NEMOCHONK}" \
                bash /build/install-strata.sh "${STRATA_COMMIT_HASH}" "${STRATA_RELEASE_TAG}"; \
     else \
@@ -419,7 +441,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
 
 # Runtime
 
-FROM nvidia/cuda:12.9.1-runtime-ubuntu24.04 AS runtime
+FROM nvidia/cuda:13.5.0-runtime-ubuntu24.04 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH}"
@@ -437,8 +459,9 @@ ARG INCLUDE_VLLM_OMNI=0
 ARG INCLUDE_SGLANG=0
 ARG INCLUDE_STRATA=1
 ARG STRATA_BUILD_ENGINE=1
-ARG INCLUDE_Q4LITE=1
-ARG INCLUDE_NEMOCHONK=1
+ARG INCLUDE_Q4LITE=0
+ARG STRATA_BUILD_Q4LITE_TP=1
+ARG INCLUDE_NEMOCHONK=0
 ARG INCLUDE_SD=0
 ARG INCLUDE_HSDECIDE=0
 ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
@@ -449,6 +472,7 @@ ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     INCLUDE_SGLANG=${INCLUDE_SGLANG} \
     INCLUDE_STRATA=${INCLUDE_STRATA} \
     INCLUDE_Q4LITE=${INCLUDE_Q4LITE} \
+    STRATA_BUILD_Q4LITE_TP=${STRATA_BUILD_Q4LITE_TP} \
     INCLUDE_NEMOCHONK=${INCLUDE_NEMOCHONK} \
     INCLUDE_SD=${INCLUDE_SD} \
     INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}
@@ -474,25 +498,14 @@ ARG RUN_UID=0
 # vLLM's fp8 KV cache (--kv-cache-dtype fp8) relies on FlashInfer, which
 # JIT-compiles CUDA kernels at runtime.  That needs nvcc + CUDA headers,
 # which the runtime image does not ship.  Add NVIDIA's CUDA apt repo and
-# install the CUDA 12.9 toolkit subset (the base image is 12.9.1, so the
-# packages must match it - a 12-8 toolkit here would mix runtimes).
-#   cuda-nvcc-12-9 pulls in cuda-cudart-dev-12-9, libnvvm-12-9,
-#   cuda-cudart-12-9 and libnvptxcompiler-12-9 automatically; cuda-driver-dev
+# install the CUDA 13.5 toolkit subset (the base image is 13.5.0, so the
+# packages must match it - a 13-0 toolkit here would mix runtimes).
+#   cuda-nvcc-13-5 pulls in cuda-cudart-dev-13-5, libnvvm-13-5,
+#   cuda-cudart-13-5 and cuda-nvptxcompiler-13-5 automatically; cuda-driver-dev
 #   provides cuda.h for FlashInfer JIT compilation.
-#   The base image already ships libcudart.so.12, which vLLM's pinned
-#   torchaudio (a CUDA 12 build) needs at import time.
-#
-# libatomic1 is only needed by the Strata engine, so it is guarded by
-# INCLUDE_STRATA.
-#
-# No cuda-keyring package is installed here on purpose: the 12.9.1 base
-# image already trusts the NVIDIA CUDA repo the legacy way (key in
-# /etc/apt/trusted.gpg, no signed-by in the sources entry), and adding the
-# keyring 1.1 package introduces a second entry for the SAME repo URL with
-# a different Signed-By value. apt then refuses the index with
-# "Conflicting values set for option Signed-By ... The list of sources could
-# not be read." and exits 100. The 13.0-based stages keep the keyring
-# package because their base image already uses the signed-by layout.
+#   The base image already ships libcudart.so.13, which vLLM's pinned
+#   torchaudio needs at import time.  The CUDA 13.x package suffixes are
+#   per-minor (13-0, 13-1, ... 13-5); they do not mix.
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     apt-get update && apt-get install -y --no-install-recommends --allow-change-held-packages \
     libgomp1 python3 python3.12-dev python3.12-venv gcc curl ca-certificates ffmpeg \
@@ -503,7 +516,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     && rm -f /usr/share/vulkan/icd.d/radeon_icd.json \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get update \
-    && apt-get install -y --no-install-recommends --allow-change-held-packages cuda-nvcc-12-9 cuda-driver-dev-12-9 \
+    && apt-get install -y --no-install-recommends --allow-change-held-packages cuda-nvcc-13-5 cuda-driver-dev-13-5 \
     && if [ "$INCLUDE_STRATA" = "1" ]; then \
            apt-get install -y --no-install-recommends libatomic1; \
        fi \
@@ -634,7 +647,7 @@ RUN cp /tmp/config.example.yaml /etc/llama-swap/config/config.yaml && \
 RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     if [ "$INCLUDE_AUDIOCPP" = "1" ]; then echo "audio.cpp: ${AUDIOCPP_COMMIT_HASH}" >> /versions.txt; else echo "audio.cpp: disabled (INCLUDE_AUDIOCPP=0)" >> /versions.txt; fi && \
     echo "llama-swap: $(cat /tmp/llama-swap-version)" >> /versions.txt && \
-    echo "cuda_version: 12.9.1" >> /versions.txt && \
+    echo "cuda_version: 13.5.0" >> /versions.txt && \
     if [ "$INCLUDE_VLLM" = "1" ]; then \
         echo "vllm: $(/opt/vllm-venv/bin/python -c 'import vllm; print(vllm.__version__)' 2>/dev/null || echo 'installed')" >> /versions.txt; \
         if [ "$INCLUDE_VLLM_OMNI" = "1" ]; then \
@@ -652,7 +665,7 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
         echo "sglang: disabled (INCLUDE_SGLANG=0)" >> /versions.txt; \
     fi && \
     if [ "$INCLUDE_STRATA" = "1" ]; then \
-        echo "strata: ${STRATA_COMMIT_HASH} (engine arch ${CMAKE_CUDA_ARCHITECTURES:-70;86})" >> /versions.txt; \
+        echo "strata: ${STRATA_COMMIT_HASH} (engine arch ${CMAKE_CUDA_ARCHITECTURES:-86})" >> /versions.txt; \
         if [ -x /opt/strata/terminal/engine/strata-split ]; then \
             echo "strata-split: built (2 cards)" >> /versions.txt; \
         else \
