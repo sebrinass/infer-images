@@ -46,7 +46,12 @@ jobs:
           - name: ep2-merged-v0.2.35
             repo: https://github.com/sebrinass/Strata.git
             ref: refs/heads/ep2-on-main
-            expect: 57f1dc06237e054be000a6877ea5c292a5582553
+            expect: 8a5a45b5c6b54e53c57729cf40c43190f847a0cb
+            fallback: refs/heads/main
+          - name: ep2-pr9420-cuda13-patched
+            repo: https://github.com/sebrinass/Strata.git
+            ref: refs/heads/pr9420-cuda13
+            expect: 41b3e4d7720d20f5de7e48434b5f305e15e81d4c
             fallback: refs/heads/main
           - name: upstream-main-control
             repo: https://github.com/Niko1221/Strata.git
