@@ -43,8 +43,12 @@ jobs:
           set -e
           cd /src/Strata
           if [ "${{ matrix.src }}" = "pr9420" ]; then
-            for p in "${{ github.workspace }}"/repo/docker/unified/patches/*.patch; do
-              [ -e "$p" ] || continue
+            PATCH_DIR="$GITHUB_WORKSPACE/repo/docker/unified/patches"
+            echo "patch dir: $PATCH_DIR"
+            ls -la "$PATCH_DIR"
+            set -- "$PATCH_DIR"/*.patch
+            [ -e "$1" ] || { echo "NO PATCH FILES in $PATCH_DIR - refusing to build silently unpatched"; exit 1; }
+            for p in "$@"; do
               echo "applying $p"
               git apply "$p" && echo "applied OK: $p" || { echo "PATCH FAILED: $p"; git apply --check "$p" || true; exit 1; }
             done
