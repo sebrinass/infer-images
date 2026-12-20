@@ -19,7 +19,7 @@ jobs:
       - name: checkout this repo (patch source)
         uses: actions/checkout@v4
         with:
-          path: /repo
+          path: repo
       - name: checkout upstream strata
         run: |
           set -e
@@ -43,7 +43,7 @@ jobs:
           set -e
           cd /src/Strata
           if [ "${{ matrix.src }}" = "pr9420" ]; then
-            for p in /repo/docker/unified/patches/*.patch; do
+            for p in "${{ github.workspace }}"/repo/docker/unified/patches/*.patch; do
               [ -e "$p" ] || continue
               echo "applying $p"
               git apply "$p" && echo "applied OK: $p" || { echo "PATCH FAILED: $p"; git apply --check "$p" || true; exit 1; }
