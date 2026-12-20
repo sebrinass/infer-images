@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         cuda: ['13.0.3', '13.5.0']
-        src: ['pr9420', 'main']
+        src: ['pr9420', 'main', 'ep2onmain']
     steps:
       - name: checkout this repo (patch source)
         uses: actions/checkout@v4
@@ -30,6 +30,9 @@ jobs:
           cd /src/Strata
           if [ "${{ matrix.src }}" = "pr9420" ]; then
             git fetch --depth=1 origin refs/pull/9420/head
+          elif [ "${{ matrix.src }}" = "ep2onmain" ]; then
+            git remote add fork https://github.com/sebrinass/Strata.git
+            git fetch --depth=1 fork ep2-on-main
           else
             git fetch --depth=1 origin 1503ce9f3b2b175c7b1feb74c1f2dd5cf58656e2
           fi
@@ -39,11 +42,15 @@ jobs:
         run: |
           set -e
           cd /src/Strata
-          for p in /repo/docker/unified/patches/*.patch; do
-            [ -e "$p" ] || continue
-            echo "applying $p"
-            git apply "$p" && echo "applied OK: $p" || { echo "PATCH FAILED: $p"; git apply --check "$p" || true; exit 1; }
-          done
+          if [ "${{ matrix.src }}" = "pr9420" ]; then
+            for p in /repo/docker/unified/patches/*.patch; do
+              [ -e "$p" ] || continue
+              echo "applying $p"
+              git apply "$p" && echo "applied OK: $p" || { echo "PATCH FAILED: $p"; git apply --check "$p" || true; exit 1; }
+            done
+          else
+            echo "src=${{ matrix.src }} already carries the CUDA 13 clockRate fix - skipping local patches"
+          fi
       - name: build q4_lite main engine
         run: |
           set -e
