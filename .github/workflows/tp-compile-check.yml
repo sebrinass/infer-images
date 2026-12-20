@@ -1,0 +1,163 @@
+# tp-compile-check.yml - can the Qwen4 tensor+expert-parallel engine be COMPILED at all?
+#
+# The question this answers:
+#   "EP2 (PR #9420) + CUDA 13 + sm_86 only + the q4_lite geometry on the MAIN
+#    engine" - a combination upstream never built:
+#     - EP2 was written against CUDA 12;
+#     - q4_lite on the main engine is a shape switch upstream added in the
+#       2026-12-14/16 reworks (before that q4_lite was a separate CMake project);
+#     - the target card is an A2 (sm_86) and nothing else.
+#
+# Three variants are built with the SAME flags so a failure can be attributed:
+#   ep2-pr9420-asis      PR #9420's head exactly as it stands (the "path B" code)
+#   ep2-merged-v0.2.35   EP2 merged onto upstream main 1503ce9f3b (v0.2.35, "path A")
+#   upstream-main-control  upstream main WITHOUT EP2 - the control: if this one
+#                        fails as well, the combination is the problem, not EP2.
+#
+# Compiling CUDA needs no GPU, so a hosted runner is enough.
+# This file lives on the scratch branch tp-compile-check; main is untouched.
+
+name: tp-compile-check
+
+on:
+  push:
+    branches:
+      - tp-compile-check
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cuda13-sm86-q4lite:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container:
+      image: nvidia/cuda:13.0.3-devel-ubuntu24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ep2-pr9420-asis
+            repo: https://github.com/Niko1221/Strata.git
+            ref: refs/pull/9420/head
+            expect: 3772b45b2ca6482e4068cac15a9197366df915fc
+            fallback: refs/heads/main
+          - name: ep2-merged-v0.2.35
+            repo: https://github.com/sebrinass/Strata.git
+            ref: refs/heads/ep2-on-main
+            expect: 4e531154c4daa9feae727ed72faa01e646ce55a3
+            fallback: refs/heads/main
+          - name: upstream-main-control
+            repo: https://github.com/Niko1221/Strata.git
+            ref: 1503ce9f3b2b175c7b1feb74c1f2dd5cf58656e2
+            expect: 1503ce9f3b2b175c7b1feb74c1f2dd5cf58656e2
+            fallback: refs/heads/main
+    env:
+      SRC: /work/strata
+    steps:
+      - name: Toolchain
+        run: |
+          set -euxo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends git python3 python3-venv ca-certificates
+          git --version
+          python3 --version
+          nvcc --version
+
+      - name: Fetch the Strata sources
+        run: |
+          set -euxo pipefail
+          mkdir -p /work
+          cd /work
+          git init -q strata
+          cd "$SRC"
+          git remote add origin "${{ matrix.repo }}"
+          for i in 1 2 3; do
+            if git fetch --depth=1 origin "${{ matrix.ref }}"; then break; fi
+            echo "::warning::fetch attempt $i of ${{ matrix.ref }} failed"
+            sleep 10
+          done
+          if ! git rev-parse FETCH_HEAD >/dev/null 2>&1; then
+            echo "::warning::falling back to ${{ matrix.fallback }}"
+            git fetch --depth=1 origin "${{ matrix.fallback }}"
+          fi
+          git checkout -f FETCH_HEAD
+          git log -1 --format='checked out %H (%ad) %s'
+          echo "expected: ${{ matrix.expect }}"
+          git rev-parse HEAD
+
+      - name: Python build environment
+        run: |
+          set -euxo pipefail
+          cd "$SRC"
+          python3 -m venv .venv
+          .venv/bin/pip install --no-cache-dir --upgrade pip
+          .venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
+          export PATH="$PWD/.venv/bin:$PATH"
+          cmake --version
+          ninja --version
+
+      - name: Configure (CUDA 13, sm_86 only, q4_lite geometry)
+        run: |
+          set -euxo pipefail
+          cd "$SRC"
+          export PATH="$PWD/.venv/bin:$PATH"
+          .venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
+            -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
+            -DSTRATA_EXPERIMENTAL_SM60=OFF -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON \
+            -DSTRATA_Q6K_EXPERTS=ON -DGGML_CCACHE=OFF \
+            -DSTRATA_GEOMETRY=q4_lite \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_SKIP_BUILD_RPATH=OFF \
+            '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
+            '-DCMAKE_CUDA_ARCHITECTURES=86-real;86-virtual' 2>&1 | tee /work/configure.log
+
+      - name: Build the engine
+        run: |
+          set -euxo pipefail
+          cd "$SRC"
+          export PATH="$PWD/.venv/bin:$PATH"
+          .venv/bin/cmake --build build --target strata -j "$(nproc)" 2>&1 | tee /work/build.log
+
+      - name: CPU policy tests
+        run: |
+          set -euxo pipefail
+          cd "$SRC"
+          export PATH="$PWD/.venv/bin:$PATH"
+          .venv/bin/cmake -G Ninja -S engine -B build-cpu -DCMAKE_BUILD_TYPE=Release \
+            -DSTRATA_ENABLE_CUDA=OFF -DSTRATA_BUILD_TESTS=ON -DSTRATA_NATIVE_EXPERTS=OFF 2>&1 | tee /work/configure-cpu.log
+          built=""
+          for t in ep2_policy_test split_decode_policy_test; do
+            if .venv/bin/ninja -C build-cpu -t targets all 2>/dev/null | grep -q "$t:"; then
+              echo "=== building $t ==="
+              .venv/bin/cmake --build build-cpu --target "$t" -j "$(nproc)" 2>&1 | tee -a /work/build-cpu.log
+              built="$built $t"
+            else
+              echo "::notice::$t is not in this tree (upstream main has no EP2 policy test)"
+            fi
+          done
+          cd build-cpu
+          if [ -n "$built" ]; then
+            .venv/bin/ctest --output-on-failure -R "ep2_policy_test|split_decode_policy_test" 2>&1 | tee /work/ctest.log
+          else
+            echo "(no CPU policy test to run in this tree)" | tee /work/ctest.log
+          fi
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          set -eu
+          mkdir -p /work/artifacts
+          cp -f "$SRC/build/strata" /work/artifacts/ 2>/dev/null || echo "(no strata binary)"
+          for f in configure build configure-cpu build-cpu ctest; do
+            cp -f "/work/$f.log" /work/artifacts/ 2>/dev/null || true
+          done
+          ls -la /work/artifacts
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tp-compile-check-${{ matrix.name }}
+          path: /work/artifacts
+          if-no-files-found: warn
