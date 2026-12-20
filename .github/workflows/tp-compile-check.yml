@@ -152,9 +152,9 @@ jobs:
                 ;;
             esac
           done
-          cd build-cpu
           if [ -n "$built" ]; then
-            .venv/bin/ctest --output-on-failure -R "ep2_policy_test|split_decode_policy_test" 2>&1 | tee /work/ctest.log
+            # absolute path: the venv is at $SRC/.venv, not under build-cpu
+            "$SRC/.venv/bin/ctest" --test-dir build-cpu --output-on-failure -R "ep2_policy_test|split_decode_policy_test" 2>&1 | tee /work/ctest.log
           else
             echo "(no CPU policy test to run in this tree)" | tee /work/ctest.log
           fi
