@@ -10,6 +10,7 @@
 #   SGLang (isolated venv, placeholder)     -> INCLUDE_SGLANG
 #   Strata Qwen3.8-Flash-Next engine -> INCLUDE_STRATA
 #   Strata Qwen4-35B-A3B (q4_lite)   -> INCLUDE_Q4LITE (default 1)
+#   Strata NemoChonk-95B-A7B (Mistral 5 Nano) -> INCLUDE_NEMOCHONK (default 1)
 #   stable-diffusion.cpp (opt-in, OFF)      -> INCLUDE_SD
 #   Hindsight hs-decide-1-flash (opt-in,OFF)-> INCLUDE_HSDECIDE
 #
@@ -81,6 +82,13 @@ ARG STRATA_BUILD_ENGINE=1
 # (~20 min of CUDA). The switch stays for an offline runner or a release whose
 # feed carries no q4_lite package for this CUDA major.
 ARG INCLUDE_Q4LITE=1
+# NemoChonk-Nano-95B-A7B (Mistral 5 Nano) runs on the nemochonk geometry, a
+# program of its own (strata-nemochonk) that the release ships as a signed
+# package. Upstream's fetch-engines.py does not know that shape, so the image
+# fetches it with its own fetch-nemochonk.py (same signed feed, same checks).
+# The switch stays for a release whose feed carries no nemochonk package for
+# this CUDA major.
+ARG INCLUDE_NEMOCHONK=1
 # SD is opt-in: default 0 keeps the historical image contents (no SD).
 ARG INCLUDE_SD=0
 # hs-decide is opt-in: a 0.8B classifier for Hindsight's consolidation triage.
@@ -347,16 +355,17 @@ ARG INCLUDE_STRATA=1
 ARG INCLUDE_STRATA_RUNTIME=1
 ARG STRATA_BUILD_ENGINE=1
 ARG INCLUDE_Q4LITE=1
+ARG INCLUDE_NEMOCHONK=1
 ARG STRATA_BUILD_VISION=1
 # The picture reader with the CUDA kernels (the GPU reader): Strata's own release
 # packages ship it that way. The CPU-only build stays beside it, so a run config
 # can pick either (the "vision" section of the run config names the program).
 ARG STRATA_BUILD_VISION_CUDA=1
 ARG STRATA_BUILD_SPLIT=0
-COPY install-strata.sh /build/
+COPY install-strata.sh fetch-nemochonk.py /build/
 # INCLUDE_STRATA=0 skips the apt deps + the whole build and only creates the
 # placeholder paths the runtime COPY needs.
-RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [ "$STRATA_BUILD_ENGINE" = "1" ] || [ "$INCLUDE_Q4LITE" = "1" ]; }; then \
+RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [ "$STRATA_BUILD_ENGINE" = "1" ] || [ "$INCLUDE_Q4LITE" = "1" ] || [ "$INCLUDE_NEMOCHONK" = "1" ]; }; then \
         apt-get update && apt-get install -y --no-install-recommends --allow-change-held-packages \
             python3.12-venv unzip \
             && rm -rf /var/lib/apt/lists/* \
@@ -364,9 +373,10 @@ RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [
                STRATA_BUILD_SPLIT="${STRATA_BUILD_SPLIT}" \
                STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE}" STRATA_BUILD_RUNTIME="${INCLUDE_STRATA_RUNTIME}" \
                STRATA_BUILD_Q4LITE="${INCLUDE_Q4LITE}" \
+               STRATA_BUILD_NEMOCHONK="${INCLUDE_NEMOCHONK}" \
                bash /build/install-strata.sh "${STRATA_COMMIT_HASH}" "${STRATA_RELEASE_TAG}"; \
     else \
-        echo "Strata off (INCLUDE_STRATA=0 or no runtime/engine/q4_lite requested)"; \
+        echo "Strata off (INCLUDE_STRATA=0 or no runtime/engine/q4_lite/nemochonk requested)"; \
         mkdir -p /install/strata/terminal/.venv/bin; \
     fi
 
@@ -428,6 +438,7 @@ ARG INCLUDE_SGLANG=0
 ARG INCLUDE_STRATA=1
 ARG STRATA_BUILD_ENGINE=1
 ARG INCLUDE_Q4LITE=1
+ARG INCLUDE_NEMOCHONK=1
 ARG INCLUDE_SD=0
 ARG INCLUDE_HSDECIDE=0
 ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
@@ -438,6 +449,7 @@ ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     INCLUDE_SGLANG=${INCLUDE_SGLANG} \
     INCLUDE_STRATA=${INCLUDE_STRATA} \
     INCLUDE_Q4LITE=${INCLUDE_Q4LITE} \
+    INCLUDE_NEMOCHONK=${INCLUDE_NEMOCHONK} \
     INCLUDE_SD=${INCLUDE_SD} \
     INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}
 ARG LLAMA_COMMIT_HASH=unknown

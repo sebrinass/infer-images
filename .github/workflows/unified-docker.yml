@@ -80,6 +80,11 @@ on:
         type: boolean
         required: false
         default: true
+      include_nemochonk:
+        description: "Include NemoChonk-Nano-95B-A7B engine (Mistral 5 Nano, requires Strata)"
+        type: boolean
+        required: false
+        default: true
       include_sd:
         description: "Opt in to stable-diffusion.cpp (off by default)"
         type: boolean
@@ -238,6 +243,10 @@ jobs:
           # Qwen4-35B-A3B's q4_lite engine is ON for push/schedule builds like the
           # rest of the default set; INCLUDE_STRATA=0 forces it off in the Dockerfile.
           INCLUDE_Q4LITE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_q4lite == true) && '1' || '0' }}
+          # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) is ON for push/schedule builds
+          # like the rest of the default set; it comes from the same signed
+          # release package as the q4_lite shape, so it costs no compile time.
+          INCLUDE_NEMOCHONK: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_nemochonk == true) && '1' || '0' }}
           # SGLang is opt-in (vLLM covers the same models): only an explicit
           # `true` on a manual run enables it, push/schedule builds leave it out.
           INCLUDE_SGLANG: ${{ inputs.include_sglang == true && '1' || '0' }}

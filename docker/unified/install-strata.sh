@@ -20,11 +20,17 @@
 #        activates on a 2x A2 pair, so off by default: it only costs build time)
 #        STRATA_BUILD_Q4LITE=1 also stages Qwen4-35B-A3B's q4_lite shape engine
 #        (default 1: fetched as the signed package the release ships, not built)
+#        STRATA_BUILD_NEMOCHONK=1 also stages NemoChonk-Nano-95B-A7B's nemochonk
+#        shape engine (default 1: the signed release package as well, fetched by
+#        this image's own fetch-nemochonk.py - upstream's fetch-engines.py does
+#        not know that shape)
 #
 #
 # Qwen4-35B-A3B is different: the q4_lite geometry is a SECOND program beside the
 # engine (engine/src/q4lite, its own CMake project) that engine/CMakeLists.txt
 # never builds, so it is fetched from the same release instead of compiled twice.
+# NemoChonk-Nano-95B-A7B (Mistral 5 Nano) is a THIRD program, of its own shape,
+# fetched the same way.
 set -e
 
 # GitHub sometimes refuses a runner's connection ("Couldn't connect to server",
@@ -55,6 +61,7 @@ STRATA_VISION="${STRATA_BUILD_VISION:-0}"
 STRATA_VISION_CUDA="${STRATA_BUILD_VISION_CUDA:-1}"
 STRATA_SPLIT="${STRATA_BUILD_SPLIT:-0}"
 STRATA_BUILD_Q4LITE="${STRATA_BUILD_Q4LITE:-1}"
+STRATA_BUILD_NEMOCHONK="${STRATA_BUILD_NEMOCHONK:-1}"
 # 0 = do not compile the main engine (Qwen3.8-Flash-Next shape) and do not ship
 # its component. The terminal runtime, the vision encoder and q4_lite stay: a
 # build that only serves Qwen4 needs those and nothing else.
@@ -63,7 +70,9 @@ SRC=/src/Strata
 VENV="${SRC}/terminal/.venv"
 
 # exported: the staging heredoc below runs as a child process and reads these
-export STRATA_ARCH STRATA_VISION STRATA_VISION_CUDA STRATA_SPLIT STRATA_BUILD_Q4LITE STRATA_BUILD_ENGINE
+export STRATA_ARCH STRATA_VISION STRATA_VISION_CUDA STRATA_SPLIT STRATA_BUILD_Q4LITE STRATA_BUILD_NEMOCHONK STRATA_BUILD_ENGINE
+# this script's own folder: fetch-nemochonk.py lives beside it
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # Never pin Strata: an empty or "latest" ref is resolved to the newest release
 # tag here, so even a direct call (or a build that forgets to pass a hash) picks
@@ -75,7 +84,7 @@ if [ -z "${STRATA_REF}" ] || [ "${STRATA_REF}" = "latest" ] || [ "${STRATA_REF}"
     echo "strata: resolved latest release -> ${STRATA_REF}"
 fi
 
-echo "=== Strata ${STRATA_REF} (arch ${STRATA_ARCH}, vision ${STRATA_VISION}, vision-cuda ${STRATA_VISION_CUDA}, split ${STRATA_SPLIT}, q4lite ${STRATA_BUILD_Q4LITE}) ==="
+echo "=== Strata ${STRATA_REF} (arch ${STRATA_ARCH}, vision ${STRATA_VISION}, vision-cuda ${STRATA_VISION_CUDA}, split ${STRATA_SPLIT}, q4lite ${STRATA_BUILD_Q4LITE}, nemochonk ${STRATA_BUILD_NEMOCHONK}) ==="
 
 # --- source (init-based fetch so a cached /src/Strata dir doesn't break clone) ---
 mkdir -p "$SRC"
@@ -371,13 +380,18 @@ fi
 #     The run config's "exe": "component:strata-q4-lite" resolves to the package's
 #     `strata` (the qwen4exp engine at this geometry: it runs the converted GGUF);
 #     "component:strata-q4-lite/strata-q4-lite" is the .strata host.
+# The engine packages of the model shapes are release assets: they are fetched
+# by tag, and a commit hash has none. The tag the engine came from is resolved
+# once here and used by every shape that needs a package.
+pkg_tag="$STRATA_RELEASE_TAG"
+if [ -z "$pkg_tag" ]; then
+    case "$STRATA_REF" in
+        v[0-9]*) pkg_tag="$STRATA_REF" ;;
+    esac
+fi
+
 if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
-    q4_tag="$STRATA_RELEASE_TAG"
-    if [ -z "$q4_tag" ]; then
-        case "$STRATA_REF" in
-            v[0-9]*) q4_tag="$STRATA_REF" ;;
-        esac
-    fi
+    q4_tag="$pkg_tag"
     [ -n "$q4_tag" ] || {
         echo "ERROR: STRATA_BUILD_Q4LITE=1 needs the release tag the engine came from." >&2
         echo "       ref '${STRATA_REF}', release tag '${STRATA_RELEASE_TAG}' - a commit has no" >&2
@@ -402,9 +416,48 @@ if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
     echo "q4_lite staged: $(ls -1 "$components"/shapes/q4_lite/engine/)"
 fi
 
+# --- NemoChonk-Nano-95B-A7B (Mistral 5 Nano): the nemochonk geometry is a
+#     program of its own (strata-nemochonk), shipped as a signed package in
+#     the release, and it goes to the same place as the other shapes:
+#     components/shapes/nemochonk/engine/<package>/ - the run config's
+#     "exe": "component:strata-nemochonk" resolves there. Upstream's
+#     fetch-engines.py walks a fixed list of shapes (hy4, inkling2, ling32,
+#     q4_lite) and does not know nemochonk, so the image fetches it with its
+#     own fetch-nemochonk.py: the same signed feed, the same size/SHA-256 and
+#     signature checks, the same unpacking. The weights are NOT in the image:
+#     they are downloaded at runtime from the model's own repository.
+if [ "$STRATA_BUILD_NEMOCHONK" = "1" ]; then
+    nemo_tag="$pkg_tag"
+    [ -n "$nemo_tag" ] || {
+        echo "ERROR: STRATA_BUILD_NEMOCHONK=1 needs the release tag the engine came from." >&2
+        echo "       ref '${STRATA_REF}', release tag '${STRATA_RELEASE_TAG}' - a commit has no" >&2
+        echo "       release assets. Run build-image.sh (it resolves the tag and passes it), or" >&2
+        echo "       set INCLUDE_NEMOCHONK=0 to build without NemoChonk-Nano-95B-A7B." >&2
+        exit 1
+    }
+    nemo_flavor="cuda${cudamajor}"
+    nemo_out=/tmp/strata-fetch-nemochonk
+    rm -rf "$nemo_out"
+    "$VENV/bin/python" "$SCRIPT_DIR/fetch-nemochonk.py" \
+        --strata-root "$SRC" --release-tag "$nemo_tag" --flavor "$nemo_flavor" --out "$nemo_out"
+    nemo_shape="$nemo_out/shapes/nemochonk"
+    [ -d "$nemo_shape" ] || {
+        echo "ERROR: the ${nemo_tag} feed carries no nemochonk package for ${nemo_flavor}" >&2
+        echo "       (set INCLUDE_NEMOCHONK=0 to build without NemoChonk-Nano-95B-A7B)" >&2
+        exit 1
+    }
+    mkdir -p "$components/shapes/nemochonk/engine"
+    cp -a "$nemo_shape"/. "$components/shapes/nemochonk/engine/"
+    rm -rf "$nemo_out"
+    echo "nemochonk staged: $(ls -1 "$components"/shapes/nemochonk/engine/)"
+fi
+
 package_dirs=("$components"/engine/*/)
 if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
     package_dirs+=("$components"/shapes/q4_lite/engine/*/)
+fi
+if [ "$STRATA_BUILD_NEMOCHONK" = "1" ]; then
+    package_dirs+=("$components"/shapes/nemochonk/engine/*/)
 fi
 for package_dir in "${package_dirs[@]}"; do
     [ -d "$package_dir" ] || continue

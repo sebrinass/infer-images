@@ -37,6 +37,12 @@ INCLUDE_STRATA="${INCLUDE_STRATA:-1}"
 # Strata build already resolves (no second geometry compile). --no-q4lite for an
 # offline runner or a release whose feed has no q4_lite package for the CUDA major.
 INCLUDE_Q4LITE="${INCLUDE_Q4LITE:-1}"
+# NemoChonk-Nano-95B-A7B (Mistral 5 Nano) runs on the nemochonk geometry, a
+# program of its own (strata-nemochonk). It comes from the same signed release
+# package the Strata build already resolves, so it costs no compile time.
+# --no-nemochonk for an offline runner or a release whose feed has no
+# nemochonk package for the CUDA major.
+INCLUDE_NEMOCHONK="${INCLUDE_NEMOCHONK:-1}"
 INCLUDE_STRATA_RUNTIME="${INCLUDE_STRATA_RUNTIME:-1}"
 STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE:-1}"
 # SD is opt-in (default off): nothing is built unless explicitly requested.
@@ -100,6 +106,12 @@ for arg in "$@"; do
         --no-q4lite)
             INCLUDE_Q4LITE=0
             ;;
+        --nemochonk)
+            INCLUDE_NEMOCHONK=1
+            ;;
+        --no-nemochonk)
+            INCLUDE_NEMOCHONK=0
+            ;;
         --strata-engine)
             STRATA_BUILD_ENGINE=1
             ;;
@@ -137,6 +149,8 @@ for arg in "$@"; do
             echo "  --no-strata      Skip Strata Qwen engine + venv"
             echo "  --q4lite         Include Qwen4-35B-A3B's q4_lite engine (already the default)"
             echo "  --no-q4lite      Skip Qwen4-35B-A3B's q4_lite engine (requires Strata)"
+            echo "  --nemochonk      Include NemoChonk-Nano-95B-A7B's engine (already the default)"
+            echo "  --no-nemochonk   Skip NemoChonk-Nano-95B-A7B's engine (requires Strata)"
             echo "  --vllm-omni      Opt IN to vLLM-Omni (version auto-aligned to the vLLM line)"
             echo "  --sd             Opt IN to stable-diffusion.cpp (off by default)"
             echo "  --strata-engine  Compile the Strata main engine (Qwen3.8-Flash-Next shape)"
@@ -170,16 +184,17 @@ fi
 
 # --no-strata is the master switch: it takes the runtime and every shape with it.
 if [[ "$INCLUDE_STRATA" != "1" ]]; then
-    if [[ "$STRATA_BUILD_ENGINE" == "1" || "$INCLUDE_Q4LITE" == "1" ]]; then
-        echo "NOTE: --no-strata removes the whole Strata tree; forcing engine/q4_lite off."
+    if [[ "$STRATA_BUILD_ENGINE" == "1" || "$INCLUDE_Q4LITE" == "1" || "$INCLUDE_NEMOCHONK" == "1" ]]; then
+        echo "NOTE: --no-strata removes the whole Strata tree; forcing engine/q4_lite/nemochonk off."
     fi
     STRATA_BUILD_ENGINE=0
     INCLUDE_Q4LITE=0
+    INCLUDE_NEMOCHONK=0
     INCLUDE_STRATA_RUNTIME=0
 fi
 
 # A shape without the terminal runtime cannot start, so the runtime wins.
-if [[ "$INCLUDE_STRATA" == "1" && "$INCLUDE_STRATA_RUNTIME" != "1" && ( "$STRATA_BUILD_ENGINE" == "1" || "$INCLUDE_Q4LITE" == "1" ) ]]; then
+if [[ "$INCLUDE_STRATA" == "1" && "$INCLUDE_STRATA_RUNTIME" != "1" && ( "$STRATA_BUILD_ENGINE" == "1" || "$INCLUDE_Q4LITE" == "1" || "$INCLUDE_NEMOCHONK" == "1" ) ]]; then
     echo "NOTE: a Strata shape needs the terminal runtime; forcing INCLUDE_STRATA_RUNTIME=1."
     INCLUDE_STRATA_RUNTIME=1
 fi
@@ -480,19 +495,20 @@ else
         v[0-9]*) STRATA_RELEASE_TAG="${STRATA_REF}" ;;
     esac
     # A build from a BRANCH has no release assets either: the nightly channel
-    # builds Strata's main HEAD, so the q4_lite package is taken from the newest
-    # release instead. It is a separate program from the engine beside it (the
-    # qwen4exp geometry), and the newest released one is the closest match. An
+    # builds Strata's main HEAD, so the shape engine packages (q4_lite,
+    # nemochonk) are taken from the newest release instead. They are separate
+    # programs from the engine beside it (the qwen4exp and the nemochonk
+    # geometries), and the newest released one is the closest match. An
     # explicit commit pin still leaves the tag empty, so install-strata.sh stops
     # loudly rather than pairing an engine with a foreign package.
-    if [[ -z "${STRATA_RELEASE_TAG}" && "${INCLUDE_Q4LITE}" == "1" ]]; then
+    if [[ -z "${STRATA_RELEASE_TAG}" && ( "${INCLUDE_Q4LITE}" == "1" || "${INCLUDE_NEMOCHONK}" == "1" ) ]]; then
         case "${STRATA_REF}" in
             main|master|HEAD)
                 STRATA_RELEASE_TAG=$(resolve_latest_strata_release)
                 [[ -n "${STRATA_RELEASE_TAG}" ]] || {
-                    echo "ERROR: could not resolve a Strata release tag for the q4_lite package" >&2
+                    echo "ERROR: could not resolve a Strata release tag for the shape engine packages" >&2
                     exit 1; }
-                echo "strata: q4_lite package taken from release ${STRATA_RELEASE_TAG}"
+                echo "strata: shape engine packages (q4_lite, nemochonk) taken from release ${STRATA_RELEASE_TAG}"
                 ;;
         esac
     fi
@@ -595,6 +611,7 @@ for pair in "llama.cpp:${INCLUDE_LLAMA}" \
             "Strata runtime:${INCLUDE_STRATA_RUNTIME}" \
             "Strata engine:${STRATA_BUILD_ENGINE}" \
             "Qwen4-35B-A3B:${INCLUDE_Q4LITE}" \
+            "NemoChonk-Nano-95B-A7B:${INCLUDE_NEMOCHONK}" \
             "stable-diffusion.cpp:${INCLUDE_SD}" \
             "hs-decide:${INCLUDE_HSDECIDE}"; do
     name="${pair%%:*}"
@@ -627,6 +644,7 @@ BUILD_ARGS=(
     --build-arg "INCLUDE_STRATA_RUNTIME=${INCLUDE_STRATA_RUNTIME}"
     --build-arg "STRATA_BUILD_ENGINE=${STRATA_BUILD_ENGINE}"
     --build-arg "INCLUDE_Q4LITE=${INCLUDE_Q4LITE}" \
+    --build-arg "INCLUDE_NEMOCHONK=${INCLUDE_NEMOCHONK}" \
     --build-arg "INCLUDE_SD=${INCLUDE_SD}"
     --build-arg "INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}"
     --build-arg "HSDECIDE_SHIM_REF=${HSDECIDE_SHIM_REF}"
@@ -718,6 +736,7 @@ if ! docker run --rm --entrypoint bash \
     -e INCLUDE_SGLANG="$INCLUDE_SGLANG" -e INCLUDE_STRATA="$INCLUDE_STRATA" \
     -e INCLUDE_STRATA_RUNTIME="$INCLUDE_STRATA_RUNTIME" -e STRATA_BUILD_ENGINE="$STRATA_BUILD_ENGINE" \
     -e INCLUDE_Q4LITE="$INCLUDE_Q4LITE" \
+    -e INCLUDE_NEMOCHONK="$INCLUDE_NEMOCHONK" \
     "${DOCKER_IMAGE_TAG}" -c '
     set -e
     echo "--- nvcc ---"
@@ -799,6 +818,16 @@ if ! docker run --rm --entrypoint bash \
             ls -1 "$(dirname "$q4_exe")"
         else
             echo "strata-q4-lite: disabled (INCLUDE_Q4LITE=0)"
+        fi
+        if [ "$INCLUDE_NEMOCHONK" = "1" ]; then
+            nemo_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-nemochonk\", {\"backend\": \"cuda\"}))")
+            test -x "$nemo_exe"
+            # every line of this block lives inside the docker-run bash string,
+            # so none of it may carry a single quote.
+            echo "strata-nemochonk: $nemo_exe"
+            ls -1 "$(dirname "$nemo_exe")"
+        else
+            echo "strata-nemochonk: disabled (INCLUDE_NEMOCHONK=0)"
         fi
         /opt/strata/terminal/.venv/bin/python -c "import numpy, jinja2, yaml, requests, tqdm, PIL" && echo "strata venv ok"
     else
