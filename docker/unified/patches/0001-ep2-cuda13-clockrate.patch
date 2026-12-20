@@ -1,0 +1,27 @@
+Subject: [PATCH] EP2: cudaDeviceProp::clockRate was removed in CUDA 13
+
+The EP2 decode path reads the device SM clock from cudaDeviceProp::clockRate
+to place experts by measured card speed and to derive the mailbox timeout
+(clock_khz * 1000 * 15). CUDA 13 dropped that struct member, so the field
+no longer exists and the file does not compile against a CUDA 13 toolkit.
+
+cudaDevAttrClockRate still exists and reports the same value in kHz, so read
+the clock through the device attribute instead and keep the struct query as
+the success guard.
+
+--- a/engine/src/core/ep2_decode.cpp
++++ b/engine/src/core/ep2_decode.cpp
+@@ -978,8 +978,11 @@
+         }
+         strata::kernels::fused_gr_check();
+         cudaDeviceProp prop{};
+-        if (cudaGetDeviceProperties(&prop, r_[rk].dev) == cudaSuccess && prop.clockRate > 0) {
+-            r_[rk].clock_khz = (double) prop.clockRate;
++        int clk_khz = 0;
++        if (cudaGetDeviceProperties(&prop, r_[rk].dev) == cudaSuccess &&
++            cudaDeviceGetAttribute(&clk_khz, cudaDevAttrClockRate, r_[rk].dev) == cudaSuccess &&
++            clk_khz > 0) {
++            r_[rk].clock_khz = (double) clk_khz;
+         } else {
+             r_[rk].clock_khz = 1500000.0;
+         }

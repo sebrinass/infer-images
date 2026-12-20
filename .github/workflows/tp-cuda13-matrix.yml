@@ -16,6 +16,10 @@ jobs:
         cuda: ['13.0.3', '13.5.0']
         src: ['pr9420', 'main']
     steps:
+      - name: checkout this repo (patch source)
+        uses: actions/checkout@v4
+        with:
+          path: /repo
       - name: checkout upstream strata
         run: |
           set -e
@@ -31,6 +35,15 @@ jobs:
           fi
           git checkout -f FETCH_HEAD
           git log --oneline -1
+      - name: apply local patches
+        run: |
+          set -e
+          cd /src/Strata
+          for p in /repo/docker/unified/patches/*.patch; do
+            [ -e "$p" ] || continue
+            echo "applying $p"
+            git apply "$p" && echo "applied OK: $p" || { echo "PATCH FAILED: $p"; git apply --check "$p" || true; exit 1; }
+          done
       - name: build q4_lite main engine
         run: |
           set -e
