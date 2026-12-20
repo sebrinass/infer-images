@@ -822,7 +822,7 @@ if ! docker run --rm --entrypoint bash \
             echo "strata-vision: not built"
         fi
         if [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
-            q4tp_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-q4-lite\"))")
+            q4tp_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-q4-lite\", dict(backend=\"cuda\")))")
             test -x "$q4tp_exe"
             case "$(basename "$q4tp_exe")" in
                 qwen4-tp) ;;
