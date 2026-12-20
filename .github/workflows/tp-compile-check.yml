@@ -135,15 +135,22 @@ jobs:
           export PATH="$PWD/.venv/bin:$PATH"
           .venv/bin/cmake -G Ninja -S engine -B build-cpu -DCMAKE_BUILD_TYPE=Release \
             -DSTRATA_ENABLE_CUDA=OFF -DSTRATA_BUILD_TESTS=ON -DSTRATA_NATIVE_EXPERTS=OFF 2>&1 | tee /work/configure-cpu.log
+          # NOTE: no pipe into "grep -q" here - grep -q closes the pipe on the first
+          # match, ninja dies of SIGPIPE and "set -o pipefail" turns that into a
+          # failed test, so the targets would never be built.
+          targets=$(.venv/bin/ninja -C build-cpu -t targets all 2>/dev/null || true)
           built=""
           for t in ep2_policy_test split_decode_policy_test; do
-            if .venv/bin/ninja -C build-cpu -t targets all 2>/dev/null | grep -q "$t:"; then
-              echo "=== building $t ==="
-              .venv/bin/cmake --build build-cpu --target "$t" -j "$(nproc)" 2>&1 | tee -a /work/build-cpu.log
-              built="$built $t"
-            else
-              echo "::notice::$t is not in this tree (upstream main has no EP2 policy test)"
-            fi
+            case "$targets" in
+              *"$t:"*)
+                echo "=== building $t ==="
+                .venv/bin/cmake --build build-cpu --target "$t" -j "$(nproc)" 2>&1 | tee -a /work/build-cpu.log
+                built="$built $t"
+                ;;
+              *)
+                echo "::notice::$t is not in this tree (upstream main has no EP2 policy test)"
+                ;;
+            esac
           done
           cd build-cpu
           if [ -n "$built" ]; then
