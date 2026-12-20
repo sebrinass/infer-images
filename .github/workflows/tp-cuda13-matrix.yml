@@ -1,0 +1,59 @@
+name: TP compile check (CUDA 13 matrix)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/tp-cuda13-matrix]
+
+jobs:
+  build:
+    name: cuda=${{ matrix.cuda }} src=${{ matrix.src }}
+    runs-on: ubuntu-24.04
+    container: nvidia/cuda:${{ matrix.cuda }}-devel-ubuntu24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ['13.0.3', '13.5.0']
+        src: ['pr9420', 'main']
+    steps:
+      - name: checkout upstream strata
+        run: |
+          set -e
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          rm -rf /src/Strata
+          git clone --filter=blob:none --no-checkout https://github.com/Niko1221/Strata.git /src/Strata
+          cd /src/Strata
+          if [ "${{ matrix.src }}" = "pr9420" ]; then
+            git fetch --depth=1 origin refs/pull/9420/head
+          else
+            git fetch --depth=1 origin 1503ce9f3b2b175c7b1feb74c1f2dd5cf58656e2
+          fi
+          git checkout -f FETCH_HEAD
+          git log --oneline -1
+      - name: build q4_lite main engine
+        run: |
+          set -e
+          cd /src/Strata
+          python3 -m venv .venv
+          .venv/bin/pip install --no-cache-dir --upgrade pip
+          .venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
+          export PATH=/src/Strata/.venv/bin:$PATH
+          .venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
+            -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
+            -DSTRATA_EXPERIMENTAL_SM60=OFF \
+            -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON \
+            -DGGML_CCACHE=OFF \
+            -DSTRATA_GEOMETRY=q4_lite \
+            -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_SKIP_BUILD_RPATH=OFF \
+            '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
+            '-DCMAKE_CUDA_ARCHITECTURES=86-real;86-virtual'
+          .venv/bin/cmake --build build --target strata -j 4
+          ls -la build/strata
+      - name: upload binary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: strata-${{ matrix.cuda }}-${{ matrix.src }}
+          path: /src/Strata/build/strata
+          if-no-files-found: ignore
