@@ -53,6 +53,10 @@ jobs:
             ref: 1503ce9f3b2b175c7b1feb74c1f2dd5cf58656e2
             expect: 1503ce9f3b2b175c7b1feb74c1f2dd5cf58656e2
             fallback: refs/heads/main
+    defaults:
+      run:
+        # the CUDA image's default shell is dash, which has no "set -o pipefail"
+        shell: bash
     env:
       SRC: /work/strata
     steps:
