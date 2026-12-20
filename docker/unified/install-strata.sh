@@ -364,7 +364,12 @@ rm -rf "$components" "$stage_root"
 mkdir -p "$components/engine" "$stage_root"
 
 package_component() {
-    local name="$1" shape="$2" binary="$3" stage="$4"
+    # name = the program name inside the package; entrypoint = the name
+    # package_engine.py records as the package's exe. They are the same for the
+    # main engine (strata) and different for the TP engine (qwen4-tp), so the
+    # manifest points at the program the run config should launch.
+    local name="$1" shape="$2" binary="$3" stage="$4" entrypoint="${5:-strata}"
+    local out="$6"
     mkdir -p "$stage"
     cp "$binary" "$stage/$name"
     cp "$SRC/terminal/engine/BUILD.json" "$stage/BUILD.json"
@@ -392,16 +397,17 @@ package_component() {
         --platform linux-x86_64 --variant "cuda${cudamajor}"
         --min-driver "nvidia=${mindriver}" --build-id "$build_id"
         --include SYSTEM-LIBS.txt --include 'licenses/*'
+        --entrypoint "$entrypoint"
         "${arch_args[@]}"
     )
     if [ -n "$shape" ]; then
         package_args+=(--shape "$shape")
     fi
-    "$VENV/bin/python" "$SRC/tools/packaging/package_engine.py" "${package_args[@]}" --out "$5"
+    "$VENV/bin/python" "$SRC/tools/packaging/package_engine.py" "${package_args[@]}" --out "$out"
 }
 
 if [ "$STRATA_BUILD_ENGINE" = "1" ]; then
-    package_component strata "" "$SRC/build/strata" "$stage_root/main" "$components/engine"
+    package_component strata "" "$SRC/build/strata" "$stage_root/main" strata "$components/engine"
 else
     echo "--- components: strata-engine not packaged (STRATA_BUILD_ENGINE=0)"
     rmdir "$components/engine" 2>/dev/null || true
@@ -416,7 +422,7 @@ fi
 #     `strata`. ---
 if [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
     mkdir -p "$components/shapes/q4_lite/engine"
-    package_component qwen4-tp "q4_lite" "$SRC/build-q4lite/strata" "$stage_root/q4lite" "$components/shapes/q4_lite/engine"
+    package_component qwen4-tp "q4_lite" "$SRC/build-q4lite/strata" "$stage_root/q4lite" qwen4-tp "$components/shapes/q4_lite/engine"
     echo "qwen4-tp staged: $(ls -1 "$components"/shapes/q4_lite/engine/)"
 fi
 
