@@ -28,7 +28,7 @@ jobs:
       - name: Promote the staging image to :latest
         run: |
           set -euo pipefail
-          SRC="ghcr.io/${{ github.repository }}:latest-staging@sha256:8fba8c6a740673dd793b3a144067bde095ca5aa013306fd65e82325bcc6c4cae"
+          SRC="ghcr.io/${{ github.repository }}:latest-staging@sha256:4442a44b3e6bfc02570ad3bccc7c83da28f434e4582c11e84a421fce67c5ec9b"
           DST="ghcr.io/${{ github.repository }}:latest"
           echo "source: $SRC"
           echo "target: $DST"
