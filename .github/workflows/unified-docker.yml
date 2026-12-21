@@ -101,6 +101,10 @@ on:
         type: boolean
         required: false
         default: true
+      tela_version:
+        description: "Tela release tag to pin (empty = follow the newest release)"
+        required: false
+        default: ""
       include_sd:
         description: "Opt in to stable-diffusion.cpp (off by default)"
         type: boolean
@@ -277,7 +281,7 @@ jobs:
           # Tela: the prebuilt release archive, pinned; cu134 needs an NVIDIA driver
           # with CUDA 13.0+.
           INCLUDE_TELA: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_tela == true) && '1' || '0' }}
-          TELA_VERSION: v0.5.26
+          TELA_VERSION: ${{ inputs.tela_version || 'latest' }}
           TELA_CUDA: cu134
           # SGLang is opt-in (vLLM covers the same models): only an explicit
           # `true` on a manual run enables it, push/schedule builds leave it out.

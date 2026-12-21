@@ -15,11 +15,11 @@
 # GPU and is only run when one is present).
 set -euo pipefail
 
-VERSION="${1:-${TELA_VERSION:-v0.5.26}}"
+VERSION="${1:-${TELA_VERSION:-latest}}"
 CUDA_VARIANT="${TELA_CUDA:-cu134}"
 REPO="sfumato-ai/tela"
 ASSET="tela-linux-x86_64-${CUDA_VARIANT}.tar.gz"
-BASE_URL="https://github.com/${REPO}/releases/download"
+BASE_URL="https://github.com/${REPO}/releases"
 STAGE=/install/tela
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -34,17 +34,31 @@ command -v tar >/dev/null 2>&1 || fail "tar is required"
 command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is required"
 
 case "$VERSION" in
-    v*) tag="$VERSION" ;;
-    *)  tag="v$VERSION" ;;
+    latest|release)
+        # The rolling release: the archive and its checksum file both come from
+        # the newest tag, so they always match each other.
+        tag="latest"
+        url="${BASE_URL}/latest/download/${ASSET}"
+        sums_url="${BASE_URL}/latest/download/SHA256SUMS.txt"
+        ;;
+    v*)
+        tag="$VERSION"
+        url="${BASE_URL}/download/${tag}/${ASSET}"
+        sums_url="${BASE_URL}/download/${tag}/SHA256SUMS.txt"
+        ;;
+    *)
+        tag="v$VERSION"
+        url="${BASE_URL}/download/${tag}/${ASSET}"
+        sums_url="${BASE_URL}/download/${tag}/SHA256SUMS.txt"
+        ;;
 esac
-url="${BASE_URL}/${tag}/${ASSET}"
 
 echo "tela: fetching ${ASSET} (${tag}, ${CUDA_VARIANT})"
 curl -fsSL --retry 5 --retry-delay 3 -o "$TMP/$ASSET" "$url" || fail "download failed: $url"
 
 # --- verify against the release's checksum file before unpacking anything ---
 echo "tela: verifying the archive checksum"
-curl -fsSL --retry 5 --retry-delay 3 -o "$TMP/SHA256SUMS.txt" "${BASE_URL}/${tag}/SHA256SUMS.txt" \
+curl -fsSL --retry 5 --retry-delay 3 -o "$TMP/SHA256SUMS.txt" "$sums_url" \
     || fail "could not fetch SHA256SUMS.txt for $tag"
 want=$(grep -F " $ASSET" "$TMP/SHA256SUMS.txt" | awk '{print $1}' | head -1)
 [ -n "$want" ] || fail "SHA256SUMS.txt carries no entry for $ASSET"
@@ -83,4 +97,4 @@ else
     echo "tela: no GPU here, skipping doctor"
 fi
 
-echo "tela: installed to $STAGE ($(du -sh "$STAGE" | cut -f1))"
+echo "tela: installed to $STAGE ($(du -sh "$STAGE" | cut -f1)) version=$VERSION"

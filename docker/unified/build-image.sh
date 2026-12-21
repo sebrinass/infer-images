@@ -52,7 +52,7 @@ INCLUDE_NEMOCHONK="${INCLUDE_NEMOCHONK:-1}"
 # compile. It replaces stable-diffusion in this image, so the two are never both
 # on. TELA_VERSION pins the release; TELA_CUDA picks the archive flavor.
 INCLUDE_TELA="${INCLUDE_TELA:-1}"
-TELA_VERSION="${TELA_VERSION:-v0.5.26}"
+TELA_VERSION="${TELA_VERSION:-latest}"
 TELA_CUDA="${TELA_CUDA:-cu134}"
 INCLUDE_STRATA_RUNTIME="${INCLUDE_STRATA_RUNTIME:-1}"
 STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE:-0}"
@@ -470,6 +470,28 @@ fi
 # api.github.com calls from shared Actions runner IPs get random 403 rate-limits.
 # Authenticate when a token is available (the workflow passes GITHUB_TOKEN) and
 # retry before giving up.
+# Tela ships prebuilt release archives, so the build follows the newest tag the
+# same way every other component here follows its upstream. Anonymous
+# api.github.com calls from shared runner IPs get 403, so the token is used when
+# the workflow provides one.
+resolve_latest_tela_release() {
+    local tag="" _try _tela_url
+    for _try in 1 2 3; do
+        _tela_url="https://api.github.com/repos/sfumato-ai/tela/releases/latest"
+        if [[ -n "${GITHUB_TOKEN}" ]]; then
+            tag=$(curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" "${_tela_url}" \
+                | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
+        else
+            tag=$(curl -fsSL "${_tela_url}" \
+                | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')
+        fi
+        [[ -n "$tag" ]] && break
+        echo "WARN: resolve Tela release tag failed (attempt ${_try}/3), retrying" >&2
+        sleep 10
+    done
+    echo "$tag"
+}
+
 resolve_latest_strata_release() {
     local tag="" _try _strata_url
     for _try in 1 2 3; do
@@ -487,6 +509,18 @@ resolve_latest_strata_release() {
     done
     echo "${tag}"
 }
+
+# Resolve the Tela release the image ships. "latest" follows the newest tag,
+# the same way every other component here follows its upstream; a caller can
+# pin a tag instead.
+if [[ "$INCLUDE_TELA" == "1" ]]; then
+    if [[ "$TELA_VERSION" == "latest" || "$TELA_VERSION" == "release" ]]; then
+        TELA_VERSION=$(resolve_latest_tela_release)
+        [[ -n "$TELA_VERSION" ]] || {
+            echo "ERROR: could not resolve the latest Tela release tag" >&2; exit 1; }
+        echo "tela: latest release -> ${TELA_VERSION}"
+    fi
+fi
 
 # Resolve Strata ref. Always "latest" unless a caller overrides it: follow
 # Strata's newest GitHub release so every build (manual, push, and the 3-day
@@ -525,15 +559,22 @@ else
     # explicit commit pin still leaves the tag empty, so install-strata.sh stops
     # loudly rather than pairing an engine with a foreign package.
     if [[ -z "${STRATA_RELEASE_TAG}" && ( "${INCLUDE_Q4LITE}" == "1" || "${INCLUDE_NEMOCHONK}" == "1" ) ]]; then
-        case "${STRATA_REF}" in
-            main|master|HEAD)
-                STRATA_RELEASE_TAG=$(resolve_latest_strata_release)
-                [[ -n "${STRATA_RELEASE_TAG}" ]] || {
-                    echo "ERROR: could not resolve a Strata release tag for the shape engine packages" >&2
-                    exit 1; }
-                echo "strata: shape engine packages (q4_lite, nemochonk) taken from release ${STRATA_RELEASE_TAG}"
-                ;;
-        esac
+        # The shape engine packages (q4_lite, nemochonk) are release ASSETS:
+        # they come from a published release, never from a branch. So any ref
+        # that is not a release tag - a branch on the upstream repo or on our
+        # fork, "latest", or a pinned commit - takes the newest published
+        # release's packages. They are separate programs from the engine beside
+        # them (the qwen4exp and the nemochonk geometries), so the newest
+        # released one is the closest match. An explicit commit pin still leaves
+        # the tag empty, so install-strata.sh stops loudly rather than pairing an
+        # engine with a foreign package.
+        if [[ ! "${STRATA_REF}" =~ ^[0-9a-f]{40}$ ]]; then
+            STRATA_RELEASE_TAG=$(resolve_latest_strata_release)
+            [[ -n "$STRATA_RELEASE_TAG" ]] || {
+                echo "ERROR: could not resolve a Strata release tag for the shape engine packages" >&2
+                exit 1; }
+            echo "strata: shape engine packages (q4_lite, nemochonk) taken from release ${STRATA_RELEASE_TAG}"
+        fi
     fi
 fi
 

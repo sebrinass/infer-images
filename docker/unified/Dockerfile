@@ -106,7 +106,7 @@ ARG INCLUDE_SD=0
 # Tela: a prebuilt release archive (no compile). It replaces stable-diffusion
 # here, so the two are never both in the image.
 ARG INCLUDE_TELA=1
-ARG TELA_VERSION=v0.5.26
+ARG TELA_VERSION=latest
 ARG TELA_CUDA=cu134
 # hs-decide is opt-in: a 0.8B classifier for Hindsight's consolidation triage.
 # No vLLM, no llama.cpp - see install-hsdecide.sh for why.
@@ -434,7 +434,7 @@ RUN if [ "$INCLUDE_SD" = "1" ]; then \
 # stage, so the image can carry the program without the CUDA toolchain.
 FROM builder-base AS tela-download
 ARG INCLUDE_TELA=1
-ARG TELA_VERSION=v0.5.26
+ARG TELA_VERSION=latest
 ARG TELA_CUDA=cu134
 COPY install-tela.sh /build/
 RUN if [ "$INCLUDE_TELA" = "1" ]; then \
@@ -484,7 +484,7 @@ ARG STRATA_BUILD_Q4LITE_TP=1
 ARG INCLUDE_NEMOCHONK=0
 ARG INCLUDE_SD=0
 ARG INCLUDE_TELA=1
-ARG TELA_VERSION=v0.5.26
+ARG TELA_VERSION=latest
 ARG TELA_CUDA=cu134
 ARG INCLUDE_HSDECIDE=0
 ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
@@ -623,15 +623,50 @@ COPY --from=sd-build /install/bin/ /usr/local/bin/
 COPY --from=sd-build /install/lib/ /usr/local/lib/
 
 # Tela (MiniMax-H3 / Ideogram 4.6 / upscalers): a prebuilt release archive, not a
-# compile. It replaces stable-diffusion in this image, so the two are never both
-# on. The tree keeps the whole lib/ for now: the archive own ffmpeg libraries
-# may not match the image ones, and a wrong soname there breaks the binary at
-# load time. Trimming it is a follow-up once tela doctor passes on hardware.
+# compile. It replaces stable-diffusion in this image, so the two are never both on.
+#
+# The archive ships its own cu134 runtime (libcublasLt.so.13, libcudart.so.13,
+# ~520 MB). On this image the loader resolves both from /usr/local/cuda/lib64
+# (verified with LD_DEBUG=libs: it never even probes /opt/tela/lib), so the
+# bundled copies are dead weight. They are removed in the SAME RUN layer as the
+# COPY so the bytes never land in a layer.
+#
+# Only these two CUDA libraries are safe to drop. The archive's own FFmpeg
+# (libav*.so.59) must stay: tela's RUNPATH points straight at it and the image
+# only ships FFmpeg 6 (soname .so.60), so removing it breaks the binary at load
+# time.
+#
+# The H3 activation-scale assets go too: they only serve `tela quantize` for the
+# 32B H3 text encoder, and the 32B table actually breaks `tela quantize` on the
+# 8B Qwen3-VL encoder (shape mismatch -> hard error instead of the intended
+# data-free fallback).
+#
+# Re-verify after any TELA_VERSION bump: if a future release needs its bundled
+# CUDA runtime, this guard fails the build instead of shipping a broken image.
 COPY --from=tela-download /install/tela /opt/tela
-RUN chmod -R a+rX /opt/tela \
-    && ln -sf /opt/tela/bin/tela /usr/local/bin/tela \
-    && echo "/opt/tela/lib" > /etc/ld.so.conf.d/tela.conf \
-    && ldconfig
+RUN set -eux; \
+    if [ "${INCLUDE_TELA:-1}" = "1" ]; then \
+        for lib in libcublasLt.so.13 libcudart.so.13; do \
+            if [ -e "/opt/tela/lib/$lib" ]; then \
+                if [ ! -e "/usr/local/cuda/lib64/$lib" ]; then \
+                    echo "tela-trim: /usr/local/cuda/lib64/$lib is missing, refusing to delete the bundled copy" >&2; \
+                    exit 1; \
+                fi; \
+                rm -f "/opt/tela/lib/$lib"; \
+            fi; \
+        done; \
+        rm -f /opt/tela/assets/qwen3vl-act-scales.safetensors \
+              /opt/tela/assets/h3-act-scales.safetensors \
+              /opt/tela/assets/h3-image-act-scales.safetensors; \
+    fi; \
+    chmod -R a+rX /opt/tela; \
+    ln -sf /opt/tela/bin/tela /usr/local/bin/tela; \
+    echo "/opt/tela/lib" > /etc/ld.so.conf.d/tela.conf; \
+    ldconfig; \
+    if ldd /opt/tela/bin/tela | grep "not found"; then \
+        echo "tela-trim: unresolved shared library after trim" >&2; \
+        exit 1; \
+    fi
 
 # Copy the hs-decide pieces: the shared-lib llama.cpp + the ctypes shim (both
 # built in llama-build), the FastAPI front-end, and the vendored serving package
@@ -760,7 +795,7 @@ ARG INCLUDE_VLLM=0
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_SD=0
 ARG INCLUDE_TELA=1
-ARG TELA_VERSION=v0.5.26
+ARG TELA_VERSION=latest
 ARG INCLUDE_HSDECIDE=0
 RUN set -e; \
     if [ "$INCLUDE_LLAMA_SWAP" = "1" ]; then \
