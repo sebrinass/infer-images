@@ -858,6 +858,7 @@ RUN set -e; \
     fi; \
     if [ "$INCLUDE_TELA" = "1" ]; then \
         test -x /opt/tela/bin/tela || { echo "verify: tela MISSING" >&2; exit 1; }; \
+        echo "verify: /opt/tela is $(du -sh /opt/tela | cut -f1)"; \
         /opt/tela/bin/tela --help >/dev/null || { echo "verify: tela --help failed" >&2; exit 1; }; \
         if ldd /opt/tela/bin/tela 2>/dev/null | grep -q "not found"; then \
             echo "verify: tela has unresolved libraries" >&2; \
