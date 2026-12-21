@@ -35,3 +35,47 @@ jobs:
           docker buildx imagetools create --tag "$DST" "$SRC"
           echo "--- result ---"
           docker buildx imagetools inspect "$DST" | head -20
+
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read the serve layer out of the published image
+        run: |
+          set -euo pipefail
+          REPO=sebrinass/infer-images
+          TOKEN=$(curl -fsSL "https://ghcr.io/token?scope=repository:${REPO}:pull&service=ghcr.io" | jq -r .token)
+          auth=(-H "Authorization: Bearer ${TOKEN}")
+          acc=(
+            -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json"
+            -H "Accept: application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json"
+          )
+          curl -fsSL "${auth[@]}" "${acc[@]}" "https://ghcr.io/v2/${REPO}/manifests/latest" -o /tmp/index.json
+          AMD=$(jq -r '.manifests[] | select(.platform.architecture=="amd64" and .platform.os=="linux") | .digest' /tmp/index.json | head -1)
+          echo "amd64 manifest: $AMD"
+          curl -fsSL "${auth[@]}" "${acc[@]}" "https://ghcr.io/v2/${REPO}/manifests/${AMD}" -o /tmp/man.json
+          jq -r '.layers | to_entries[] | "\(.key) \(.value.digest) \(.value.size)"' /tmp/man.json
+          mkdir -p /tmp/layers
+          i=0
+          found=0
+          while read -r idx digest size; do
+            i=$((i+1))
+            echo "--- layer $idx ($size bytes) ---"
+            out=/tmp/layers/l${idx}.tar.gz
+            curl -fsSL "${auth[@]}" "https://ghcr.io/v2/${REPO}/blobs/${digest}" -o "$out"
+            if tar -tzf "$out" 2>/dev/null | grep -q 'opt/strata/terminal/serve/server_parts/engines.py'; then
+              echo "layer $idx carries the serve layer"
+              tar -xzf "$out" -C /tmp/layers opt/strata/terminal/serve/server_parts/engines.py 2>/dev/null || true
+              found=1
+            fi
+            rm -f "$out"
+            if [ "$found" = "1" ]; then break; fi
+          done < <(jq -r '.layers | to_entries[] | "\(.key) \(.value.digest) \(.value.size)"' /tmp/man.json)
+          if [ "$found" != "1" ]; then
+            echo "the serve layer was not found in any layer" >&2
+            exit 1
+          fi
+          F=/tmp/layers/opt/strata/terminal/serve/server_parts/engines.py
+          echo "=== the EP2 layer-split guard in the published image ==="
+          grep -n -A2 -B2 'STRATA_EP2' "$F" || { echo "NOT FOUND in the published image" >&2; exit 1; }
+          echo "=== the function it guards ==="
+          grep -n -A8 'def layer_split_of' "$F"
