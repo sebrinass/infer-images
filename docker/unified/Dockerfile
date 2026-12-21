@@ -734,6 +734,13 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
         echo "sglang: disabled (INCLUDE_SGLANG=0)" >> /versions.txt; \
     fi && \
     if [ "$INCLUDE_STRATA" = "1" ]; then \
+        if [ -f /opt/strata/terminal/serve/server_parts/engines.py ]; then \
+            grep -q STRATA_EP2 /opt/strata/terminal/serve/server_parts/engines.py \
+                || { echo "verify: the EP2 layer-split guard is missing from the serve layer" >&2; exit 1; }; \
+            echo "verify: EP2 layer-split guard present"; \
+        fi; \
+    fi; \
+    if [ "$INCLUDE_STRATA" = "1" ]; then \
         echo "strata: ${STRATA_COMMIT_HASH} (engine arch ${CMAKE_CUDA_ARCHITECTURES:-86})" >> /versions.txt; \
         if [ -x /opt/strata/terminal/engine/strata-split ]; then \
             echo "strata-split: built (2 cards)" >> /versions.txt; \
