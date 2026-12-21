@@ -3,13 +3,14 @@
 # Components - each can be left out of the build via an INCLUDE_* build-arg
 # (default 1 = included; the components marked "opt-in, OFF" default to 0):
 #   llama.cpp (CUDA + Vulkan dual backend)  -> INCLUDE_LLAMA
-#   audio.cpp (opt-in, OFF)                 -> INCLUDE_AUDIOCPP
+#   audio.cpp (ON)                          -> INCLUDE_AUDIOCPP
 #   llama-swap binary (image entrypoint)    -> INCLUDE_LLAMA_SWAP
 #   vLLM (core, placeholder)                -> INCLUDE_VLLM
 #   vLLM-Omni (placeholder)                 -> INCLUDE_VLLM_OMNI
 #   SGLang (isolated venv, placeholder)     -> INCLUDE_SGLANG
 #   Strata Qwen3.8-Flash-Next engine -> INCLUDE_STRATA
 #   Strata Qwen4-35B-A3B (q4_lite)   -> INCLUDE_Q4LITE (default 1)
+#   Tela (MiniMax-H3 / Ideogram 4.6 / upscalers) -> INCLUDE_TELA (default 1)
 #   Strata NemoChonk-95B-A7B (Mistral 5 Nano) -> INCLUDE_NEMOCHONK (default 1)
 #   stable-diffusion.cpp (opt-in, OFF)      -> INCLUDE_SD
 #   Hindsight hs-decide-1-flash (opt-in,OFF)-> INCLUDE_HSDECIDE
@@ -48,11 +49,11 @@
 # re-declares it below, so a bare `docker buildx build` with no build-args
 # still gets the default set (the opt-in components stay off).
 ARG INCLUDE_LLAMA=1
-# audio.cpp: opt-in, off by default. No live config entry invokes
-# audiocpp_server / audiocpp_cli (TTS runs in the separate Qwen3-TTS
-# container, ASR in the llama.cpp-served Qwen3-ASR-1.7B). Opt back in with
-# INCLUDE_AUDIOCPP=1; the component and its switch stay in the tree.
-ARG INCLUDE_AUDIOCPP=0
+# audio.cpp: ON by default again (2026-08-21): the voice models are wanted back.
+# No live config entry invokes audiocpp_server / audiocpp_cli (TTS runs in the
+# separate Qwen3-TTS container, ASR in the llama.cpp-served Qwen3-ASR-1.7B), so
+# the component costs image size, not requests. Switch it off with INCLUDE_AUDIOCPP=0.
+ARG INCLUDE_AUDIOCPP=1
 ARG INCLUDE_LLAMA_SWAP=1
 # vLLM and vLLM-Omni are placeholders (default 0): the install code below is
 # ready for them in their own CUDA 13.0 stages (unchanged: they do not
@@ -83,7 +84,7 @@ ARG INCLUDE_SGLANG=0
 # off with it.
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_STRATA_RUNTIME=1
-ARG STRATA_BUILD_ENGINE=1
+ARG STRATA_BUILD_ENGINE=0
 # Qwen4-35B-A3B runs on the q4_lite geometry, a SECOND program beside the engine
 # that engine/CMakeLists.txt does not build. Strata used to publish that pair as
 # a signed package and the build fetched it instead of compiling a second
@@ -102,6 +103,11 @@ ARG STRATA_BUILD_Q4LITE_TP=1
 ARG INCLUDE_NEMOCHONK=0
 # SD is opt-in: default 0 keeps the historical image contents (no SD).
 ARG INCLUDE_SD=0
+# Tela: a prebuilt release archive (no compile). It replaces stable-diffusion
+# here, so the two are never both in the image.
+ARG INCLUDE_TELA=1
+ARG TELA_VERSION=v0.5.26
+ARG TELA_CUDA=cu134
 # hs-decide is opt-in: a 0.8B classifier for Hindsight's consolidation triage.
 # No vLLM, no llama.cpp - see install-hsdecide.sh for why.
 ARG INCLUDE_HSDECIDE=0
@@ -162,7 +168,7 @@ WORKDIR /build
 
 FROM builder-base AS audiocpp-build
 ARG AUDIOCPP_COMMIT_HASH=main
-ARG INCLUDE_AUDIOCPP=0
+ARG INCLUDE_AUDIOCPP=1
 COPY install-audiocpp.sh /build/
 # NOTE: cache id is deliberately bumped (audiocpp-sel) after switching audio.cpp
 # back to upstream 0xShug0/audio.cpp@main with AUDIOCPP_DEPLOYMENT_BUILD=ON, so a
@@ -373,7 +379,7 @@ ARG STRATA_COMMIT_HASH=latest
 ARG STRATA_RELEASE_TAG=""
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_STRATA_RUNTIME=1
-ARG STRATA_BUILD_ENGINE=1
+ARG STRATA_BUILD_ENGINE=0
 ARG INCLUDE_Q4LITE=0
 ARG STRATA_BUILD_Q4LITE_TP=1
 ARG INCLUDE_NEMOCHONK=0
@@ -383,7 +389,7 @@ ARG STRATA_BUILD_VISION=1
 # can pick either (the "vision" section of the run config names the program).
 ARG STRATA_BUILD_VISION_CUDA=1
 ARG STRATA_BUILD_SPLIT=0
-COPY install-strata.sh fetch-nemochonk.py /build/
+COPY install-strata.sh fetch-nemochonk.py patch-ep2-layer-split.py /build/
 # INCLUDE_STRATA=0 skips the apt deps + the whole build and only creates the
 # placeholder paths the runtime COPY needs.
 RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [ "$STRATA_BUILD_ENGINE" = "1" ] || [ "$INCLUDE_Q4LITE" = "1" ] || [ "$INCLUDE_NEMOCHONK" = "1" ]; }; then \
@@ -423,6 +429,20 @@ RUN if [ "$INCLUDE_SD" = "1" ]; then \
 # stage only vendors the serving package (prompt rendering + logit scoring);
 # the forward pass is llama.cpp's, via the ctypes shim built in llama-build.
 # The 1.5 GB weights stay out of the image and mount at runtime like the rest.
+
+# Tela: a prebuilt release archive, downloaded and verified (no compile). Its own
+# stage, so the image can carry the program without the CUDA toolchain.
+FROM builder-base AS tela-download
+ARG INCLUDE_TELA=1
+ARG TELA_VERSION=v0.5.26
+ARG TELA_CUDA=cu134
+COPY install-tela.sh /build/
+RUN if [ "$INCLUDE_TELA" = "1" ]; then \
+        bash /build/install-tela.sh "$TELA_VERSION"; \
+    else \
+        echo "Tela off (INCLUDE_TELA=0)"; \
+        mkdir -p /install/tela; \
+    fi
 FROM ubuntu:24.04 AS hsdecide-build
 ARG INCLUDE_HSDECIDE=0
 COPY install-hsdecide.sh /build/
@@ -452,17 +472,20 @@ ENV PATH="/usr/local/cuda/bin:/usr/local/bin:${PATH}"
 # /versions.txt below. Also exported as ENV so apply-config-toggles.py can
 # read them (and `docker inspect` shows what the image was built with).
 ARG INCLUDE_LLAMA=1
-ARG INCLUDE_AUDIOCPP=0
+ARG INCLUDE_AUDIOCPP=1
 ARG INCLUDE_LLAMA_SWAP=1
 ARG INCLUDE_VLLM=0
 ARG INCLUDE_VLLM_OMNI=0
 ARG INCLUDE_SGLANG=0
 ARG INCLUDE_STRATA=1
-ARG STRATA_BUILD_ENGINE=1
+ARG STRATA_BUILD_ENGINE=0
 ARG INCLUDE_Q4LITE=0
 ARG STRATA_BUILD_Q4LITE_TP=1
 ARG INCLUDE_NEMOCHONK=0
 ARG INCLUDE_SD=0
+ARG INCLUDE_TELA=1
+ARG TELA_VERSION=v0.5.26
+ARG TELA_CUDA=cu134
 ARG INCLUDE_HSDECIDE=0
 ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     INCLUDE_AUDIOCPP=${INCLUDE_AUDIOCPP} \
@@ -599,6 +622,17 @@ COPY strata-first-setup.sh /opt/strata/first-setup.sh
 COPY --from=sd-build /install/bin/ /usr/local/bin/
 COPY --from=sd-build /install/lib/ /usr/local/lib/
 
+# Tela (MiniMax-H3 / Ideogram 4.6 / upscalers): a prebuilt release archive, not a
+# compile. It replaces stable-diffusion in this image, so the two are never both
+# on. The tree keeps the whole lib/ for now: the archive own ffmpeg libraries
+# may not match the image ones, and a wrong soname there breaks the binary at
+# load time. Trimming it is a follow-up once tela doctor passes on hardware.
+COPY --from=tela-download /install/tela /opt/tela
+RUN chmod -R a+rX /opt/tela \
+    && ln -sf /opt/tela/bin/tela /usr/local/bin/tela \
+    && echo "/opt/tela/lib" > /etc/ld.so.conf.d/tela.conf \
+    && ldconfig
+
 # Copy the hs-decide pieces: the shared-lib llama.cpp + the ctypes shim (both
 # built in llama-build), the FastAPI front-end, and the vendored serving package
 # that renders prompts from decision.json and scores the logits. No torch
@@ -693,6 +727,11 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     else \
         echo "hs-decide: disabled (INCLUDE_HSDECIDE=0)" >> /versions.txt; \
     fi && \
+    if [ "$INCLUDE_TELA" = "1" ]; then \
+        echo "tela: ${TELA_VERSION} (${TELA_CUDA})" >> /versions.txt; \
+    else \
+        echo "tela: disabled (INCLUDE_TELA=0)" >> /versions.txt; \
+    fi && \
     echo "build_timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> /versions.txt
 
 RUN mkdir -p /models && chown ${RUN_UID}:${RUN_UID} /models && \
@@ -712,14 +751,16 @@ CMD ["-config", "/etc/llama-swap/config/config.yaml", "-listen", "0.0.0.0:8080"]
 # NOTE: keep the checks in sync with EXPECTED_BINARIES in build-image.sh.
 FROM runtime AS verify
 ARG INCLUDE_LLAMA=1
-ARG STRATA_BUILD_ENGINE=1
+ARG STRATA_BUILD_ENGINE=0
 ARG STRATA_BUILD_VISION=1
 ARG STRATA_BUILD_VISION_CUDA=1
-ARG INCLUDE_AUDIOCPP=0
+ARG INCLUDE_AUDIOCPP=1
 ARG INCLUDE_LLAMA_SWAP=1
 ARG INCLUDE_VLLM=0
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_SD=0
+ARG INCLUDE_TELA=1
+ARG TELA_VERSION=v0.5.26
 ARG INCLUDE_HSDECIDE=0
 RUN set -e; \
     if [ "$INCLUDE_LLAMA_SWAP" = "1" ]; then \
@@ -772,5 +813,15 @@ RUN set -e; \
             || { echo "verify: hs-decide shim link BROKEN" >&2; exit 1; }; \
         test -L /opt/llamacpp/lib || { echo "verify: /opt/llamacpp/lib symlink MISSING" >&2; exit 1; }; \
         echo "verify: hs-decide ok (llama.cpp ctypes shim)"; \
+    fi; \
+    if [ "$INCLUDE_TELA" = "1" ]; then \
+        test -x /opt/tela/bin/tela || { echo "verify: tela MISSING" >&2; exit 1; }; \
+        /opt/tela/bin/tela --help >/dev/null || { echo "verify: tela --help failed" >&2; exit 1; }; \
+        if ldd /opt/tela/bin/tela 2>/dev/null | grep -q "not found"; then \
+            echo "verify: tela has unresolved libraries" >&2; \
+            ldd /opt/tela/bin/tela | grep "not found" >&2; \
+            exit 1; \
+        fi; \
+        test -x /usr/local/bin/tela || { echo "verify: tela symlink MISSING" >&2; exit 1; }; \
     fi; \
     echo "verify: all required binaries present"

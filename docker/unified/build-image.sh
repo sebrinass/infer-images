@@ -22,7 +22,7 @@ INCLUDE_LLAMA="${INCLUDE_LLAMA:-1}"
 # audio.cpp is opt-in (default off): no live config entry invokes
 # audiocpp_server / audiocpp_cli (TTS runs in the separate Qwen3-TTS
 # container, ASR in the llama.cpp-served Qwen3-ASR-1.7B).
-INCLUDE_AUDIOCPP="${INCLUDE_AUDIOCPP:-0}"
+INCLUDE_AUDIOCPP="${INCLUDE_AUDIOCPP:-1}"
 INCLUDE_LLAMA_SWAP="${INCLUDE_LLAMA_SWAP:-1}"
 INCLUDE_VLLM="${INCLUDE_VLLM:-1}"
 # vLLM add-ons are opt-in (default off, like SD): unused by the live config,
@@ -48,8 +48,14 @@ STRATA_BUILD_Q4LITE_TP="${STRATA_BUILD_Q4LITE_TP:-1}"
 # --no-nemochonk for an offline runner or a release whose feed has no
 # nemochonk package for the CUDA major.
 INCLUDE_NEMOCHONK="${INCLUDE_NEMOCHONK:-1}"
+# Tela (MiniMax-H3 / Ideogram 4.6 / upscalers): a prebuilt release archive, no
+# compile. It replaces stable-diffusion in this image, so the two are never both
+# on. TELA_VERSION pins the release; TELA_CUDA picks the archive flavor.
+INCLUDE_TELA="${INCLUDE_TELA:-1}"
+TELA_VERSION="${TELA_VERSION:-v0.5.26}"
+TELA_CUDA="${TELA_CUDA:-cu134}"
 INCLUDE_STRATA_RUNTIME="${INCLUDE_STRATA_RUNTIME:-1}"
-STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE:-1}"
+STRATA_BUILD_ENGINE="${STRATA_BUILD_ENGINE:-0}"
 # SD is opt-in (default off): nothing is built unless explicitly requested.
 INCLUDE_SD="${INCLUDE_SD:-0}"
 # hs-decide is opt-in (default off): Hindsight's 0.8B decision model. Runs on
@@ -117,6 +123,12 @@ for arg in "$@"; do
         --no-nemochonk)
             INCLUDE_NEMOCHONK=0
             ;;
+        --tela)
+            INCLUDE_TELA=1
+            ;;
+        --no-tela)
+            INCLUDE_TELA=0
+            ;;
         --strata-engine)
             STRATA_BUILD_ENGINE=1
             ;;
@@ -159,7 +171,8 @@ for arg in "$@"; do
             echo "  --vllm-omni      Opt IN to vLLM-Omni (version auto-aligned to the vLLM line)"
             echo "  --sd             Opt IN to stable-diffusion.cpp (off by default)"
             echo "  --strata-engine  Compile the Strata main engine (Qwen3.8-Flash-Next shape)"
-            echo "  --no-strata-engine  Skip that compile: Qwen4 q4_lite only (default: on)"
+            echo "  --no-strata-engine  Skip that compile: Qwen4 q4_lite only (default: off)"
+            echo "  --tela/--no-tela  Tela (MiniMax-H3 / Ideogram 4.6 / upscalers); replaces stable-diffusion (default: on)"
             echo ""
             echo "Environment variables:"
             echo "  DOCKER_IMAGE_TAG     Set custom image tag (default: infer-images:latest)"
@@ -621,6 +634,7 @@ for pair in "llama.cpp:${INCLUDE_LLAMA}" \
             "Strata runtime:${INCLUDE_STRATA_RUNTIME}" \
             "Strata engine:${STRATA_BUILD_ENGINE}" \
             "Qwen4-35B-A3B (TP engine):${STRATA_BUILD_Q4LITE_TP}" \
+            "Tela:${INCLUDE_TELA}" \
             "Qwen4-35B-A3B (release pkg):${INCLUDE_Q4LITE}" \
             "NemoChonk-Nano-95B-A7B:${INCLUDE_NEMOCHONK}" \
             "stable-diffusion.cpp:${INCLUDE_SD}" \
@@ -656,6 +670,9 @@ BUILD_ARGS=(
     --build-arg "STRATA_BUILD_ENGINE=${STRATA_BUILD_ENGINE}"
     --build-arg "INCLUDE_Q4LITE=${INCLUDE_Q4LITE}" \
     --build-arg "STRATA_BUILD_Q4LITE_TP=${STRATA_BUILD_Q4LITE_TP}" \
+    --build-arg "INCLUDE_TELA=${INCLUDE_TELA}" \
+    --build-arg "TELA_VERSION=${TELA_VERSION}" \
+    --build-arg "TELA_CUDA=${TELA_CUDA}" \
     --build-arg "INCLUDE_NEMOCHONK=${INCLUDE_NEMOCHONK}" \
     --build-arg "INCLUDE_SD=${INCLUDE_SD}"
     --build-arg "INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}"
@@ -712,6 +729,7 @@ EXPECTED_BINARIES=(llama-swap)
 [[ "$INCLUDE_LLAMA" == "1" ]] && EXPECTED_BINARIES+=(llama-server llama-cli)
 [[ "$INCLUDE_AUDIOCPP" == "1" ]] && EXPECTED_BINARIES+=(audiocpp_server audiocpp_cli)
 [[ "$INCLUDE_VLLM" == "1" ]] && EXPECTED_BINARIES+=(vllm)
+[[ "$INCLUDE_TELA" == "1" ]] && EXPECTED_BINARIES+=(tela)
 
 MISSING_BINARIES=()
 for binary in "${EXPECTED_BINARIES[@]}"; do

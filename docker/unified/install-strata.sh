@@ -531,6 +531,23 @@ rm -rf build build-q4lite build-vision build-vision-cuda build-split
 mkdir -p /install/strata
 cp -a "$SRC"/. /install/strata/
 
+# --- EP2 and the layer split: the serve layer turns a multi-GPU config into a
+#     layer split by itself, and the engine refuses --layer-split beside
+#     STRATA_EP2=1 ("STRATA_EP2=1 cannot be combined with --layer-split"). Teach
+#     the serve layer to leave the split alone while EP2 is on, so the TP engine
+#     starts without anyone hand-editing the file inside the running container.
+#     The patch is idempotent: a tree that already knows about STRATA_EP2 is
+#     left alone. ---
+ENGINES_PY=/install/strata/terminal/serve/server_parts/engines.py
+if [ -f "$ENGINES_PY" ]; then
+    "$VENV/bin/python" "$SCRIPT_DIR/patch-ep2-layer-split.py" "$ENGINES_PY" || {
+        echo "ERROR: the EP2 layer-split guard could not be applied" >&2
+        exit 1
+    }
+else
+    echo "EP2 layer-split guard: $ENGINES_PY not found, skipped"
+fi
+
 # The venv was created at /src/Strata during the build, so its console scripts
 # (cmake, ninja, ...) carry that path in their shebang and fail with "not found"
 # once the tree lives at /opt/strata. Rewrite them (text scripts only - the loop

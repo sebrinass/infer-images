@@ -55,7 +55,7 @@ on:
         description: "Include audio.cpp (TTS/ASR) - opt-in, off by default"
         type: boolean
         required: false
-        default: false
+        default: true
       include_llama_swap:
         description: "Include the llama-swap binary (image entrypoint)"
         type: boolean
@@ -85,14 +85,19 @@ on:
         description: "Compile the Strata main engine (Qwen3.8-Flash-Next shape, ~20 min CUDA). Off = Qwen4-only build"
         type: boolean
         required: false
-        default: true
+        default: false
       include_q4lite:
         description: "Include Qwen4-35B-A3B engine (q4_lite, requires Strata)"
         type: boolean
         required: false
-        default: true
+        default: false
       include_nemochonk:
         description: "Include NemoChonk-Nano-95B-A7B engine (Mistral 5 Nano, requires Strata)"
+        type: boolean
+        required: false
+        default: false
+      include_tela:
+        description: "Include Tela (MiniMax-H3 / Ideogram 4.6 / upscalers) - replaces stable-diffusion"
         type: boolean
         required: false
         default: true
@@ -254,7 +259,9 @@ jobs:
           # The main engine is now a separate switch from the runtime: the image
           # this repo's consumer actually runs is Qwen4-only, so the ~20 min
           # sm_86 CUDA compile of the Flash-Next shape is opt-in.
-          STRATA_BUILD_ENGINE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_strata_engine == true) && '1' || '0' }}
+          # The Flash-Next main engine: OFF by default. The image serves Qwen4 on the
+          # TP engine (qwen4-tp), so the main engine only costs image size here.
+          STRATA_BUILD_ENGINE: ${{ inputs.include_strata_engine == true && '1' || '0' }}
           # Qwen4-35B-A3B's q4_lite shape now comes from STRATA_BUILD_Q4LITE_TP
           # (compiled here, carrying the two-card tensor+expert parallel path),
           # so the signed release package is OFF: the v0.2.35 feed carries no CUDA
@@ -267,13 +274,20 @@ jobs:
           # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) is OFF: this image serves the
           # Qwen TP engine, and the shape package is a separate signed download.
           INCLUDE_NEMOCHONK: ${{ inputs.include_nemochonk == true && '1' || '0' }}
+          # Tela: the prebuilt release archive, pinned; cu134 needs an NVIDIA driver
+          # with CUDA 13.0+.
+          INCLUDE_TELA: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_tela == true) && '1' || '0' }}
+          TELA_VERSION: v0.5.26
+          TELA_CUDA: cu134
           # SGLang is opt-in (vLLM covers the same models): only an explicit
           # `true` on a manual run enables it, push/schedule builds leave it out.
           INCLUDE_SGLANG: ${{ inputs.include_sglang == true && '1' || '0' }}
           # SD and audio.cpp are part of the default image (default-on, like
           # hs-decide): push/schedule builds include them so an auto-update
           # never drops them; a manual run can still opt out.
-          INCLUDE_SD: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_sd == true) && '1' || '0' }}
+          # stable-diffusion.cpp: OFF. Tela replaces it in this image (MiniMax-H3 /
+          # Ideogram 4.6 / upscalers), so the two are never both on.
+          INCLUDE_SD: ${{ inputs.include_sd == true && '1' || '0' }}
           # hs-decide is part of the default image so Hindsight keeps working
           # after auto-updates; manual runs can still opt out.
           INCLUDE_HSDECIDE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_hsdecide == true) && '1' || '0' }}
