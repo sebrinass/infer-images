@@ -1,0 +1,37 @@
+# One-off: point the tracked :latest at the qwen4-tp image that is already built.
+# The staging tag is what build-image.sh pushes first; the normal build promotes it
+# afterwards. This job does only that promotion, for the image that is already
+# in the registry - it rebuilds nothing and adds no tag of its own.
+name: Promote staging to latest
+
+on:
+  push:
+    branches: [feat/qwen4-tp-cuda13]
+    paths: [".github/workflows/promote-latest.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote the staging image to :latest
+        run: |
+          set -euo pipefail
+          SRC="ghcr.io/${{ github.repository }}:latest-staging@sha256:8fba8c6a740673dd793b3a144067bde095ca5aa013306fd65e82325bcc6c4cae"
+          DST="ghcr.io/${{ github.repository }}:latest"
+          echo "source: $SRC"
+          echo "target: $DST"
+          docker buildx imagetools create --tag "$DST" "$SRC"
+          echo "--- result ---"
+          docker buildx imagetools inspect "$DST" | head -20
