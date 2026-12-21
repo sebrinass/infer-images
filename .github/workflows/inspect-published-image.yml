@@ -6,6 +6,9 @@ name: Inspect the published image
 # the whole multi-GB image on a runner does not fit, layer by layer does.
 
 on:
+  push:
+    branches: [feat/qwen4-tp-cuda13]
+    paths: [".github/workflows/inspect-published-image.yml"]
   workflow_dispatch:
 
 permissions:
