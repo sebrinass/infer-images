@@ -25,10 +25,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check what the promoted image actually carries
+        run: |
+          set -euo pipefail
+          DST="ghcr.io/${{ github.repository }}:latest"
+          docker pull "$DST"
+          echo "--- the EP2 layer-split guard (the serve layer must not add --layer-split under STRATA_EP2) ---"
+          docker run --rm --entrypoint grep "$DST" -c STRATA_EP2 /opt/strata/terminal/serve/server_parts/engines.py
+          echo "--- /opt/tela after the trim ---"
+          docker run --rm --entrypoint du "$DST" -sh /opt/tela
+          echo "--- /opt/tela/lib ---"
+          docker run --rm --entrypoint ls "$DST" -la /opt/tela/lib
+          echo "--- the Qwen4 TP engine ---"
+          docker run --rm --entrypoint ls "$DST" -l /opt/strata/components/shapes/q4_lite/engine/0.1.85-linux-x86_64-cuda-cuda13/
+
       - name: Promote the staging image to :latest
         run: |
           set -euo pipefail
-          SRC="ghcr.io/${{ github.repository }}:latest-staging@sha256:4442a44b3e6bfc02570ad3bccc7c83da28f434e4582c11e84a421fce67c5ec9b"
+          SRC="ghcr.io/${{ github.repository }}:latest-staging@sha256:b640c9e239b3b4855859240d4aa66c804448200e67b801bc6d1715c083fdeed7"
           DST="ghcr.io/${{ github.repository }}:latest"
           echo "source: $SRC"
           echo "target: $DST"
