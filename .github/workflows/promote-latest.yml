@@ -45,7 +45,8 @@ jobs:
     container: nvidia/cuda:13.0.3-devel-ubuntu24.04
     steps:
       - name: Compile the q4_lite engine from the EP2 branch
-        run: |
+        shell: bash
+        run:|
           set -euo pipefail
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv python3-pip
