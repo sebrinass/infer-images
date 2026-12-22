@@ -116,7 +116,7 @@ ARG INCLUDE_HSDECIDE=0
 # Vulkan SDK, so llama.cpp can be compiled with GGML_CUDA + GGML_VULKAN
 # enabled at the same time (dual backend).
 
-FROM nvidia/cuda:13.5.0-devel-ubuntu24.04 AS builder-base
+FROM nvidia/cuda:13.0.3-devel-ubuntu24.04 AS builder-base
 
 # 86 - sm_86 is the Tesla A2 pair, the only cards this image targets. The
 # Tesla V100 (sm_70, Volta) is gone: CUDA 13 dropped Volta/Pascal/Maxwell, and
@@ -135,14 +135,14 @@ ENV PATH="/usr/lib/ccache:${PATH}"
 # UNVERSIONED libnccl-dev resolves to the newest one in the repo, whose strict
 # dependency on libnccl2 then conflicts with the pinned runtime ("Unable to
 # correct problems, you have held broken packages"). Both are pinned to the
-# same version here, so runtime and headers always match. 2.32.7-1+cuda13.5
-# is the newest NCCL built for CUDA 13.5, so this pin cannot rot.
+# same version here, so runtime and headers always match. 2.28.9-1+cuda13.0
+# is the newest NCCL built for CUDA 13.0, so this pin cannot rot.
 #
 # Driver: CUDA 13.5 needs R620 or newer for its new features; under the CUDA
 # 13.x minor-version compatibility rule an R580 driver still runs the older
 # CUDA 13 applications, but pair this image with an R620-or-newer driver.
 #
-# The 13.5.0 base image also HOLDS libnccl2/libnccl-dev, so moving them to
+# The 13.0.3 base image also HOLDS libnccl2/libnccl-dev, so moving them to
 # the pinned version needs --allow-change-held-packages. Without it apt
 # exits 100 with "Held packages were changed and -y was used without
 # --allow-change-held-packages". The pinned NCCL itself only needs
@@ -153,7 +153,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     build-essential cmake git python3 python3-pip libssl-dev \
     curl ca-certificates ccache make wget \
     gcc-14 g++-14 \
-    libnccl2=2.32.7-1+cuda13.5 libnccl-dev=2.32.7-1+cuda13.5 \
+    libnccl2=2.28.9-1+cuda13.0 libnccl-dev=2.28.9-1+cuda13.0 \
     libvulkan-dev glslang-tools spirv-tools vulkan-validationlayers glslc \
     spirv-headers \
     && rm -rf /var/lib/apt/lists/*
@@ -227,7 +227,7 @@ RUN if [ "$INCLUDE_LLAMA_SWAP" = "1" ]; then \
 # Uses prebuilt wheels via uv — no source compilation needed.
 # vLLM's kernels are precompiled; sm_86 (Ampere) is covered by default wheels.
 
-FROM nvidia/cuda:13.5.0-runtime-ubuntu24.04 AS vllm-build
+FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04 AS vllm-build
 
 ENV DEBIAN_FRONTEND=noninteractive
 # Placeholder (not built by default): the install below is ready for a
@@ -270,7 +270,7 @@ ARG VLLM_NIGHTLY=0
 # vLLM 0.27+ pins torch==2.13.0 AND torchaudio==2.11.0.  The PyPI torch 2.13.0
 # wheel is a cu13 build, but torchaudio 2.11.0 only ships as a CUDA 12 build;
 # NOTE: the CUDA 13.x torch pairing below was solved for cu130/cu126. The base is
-# now 13.5.0, so if vLLM is ever turned on (INCLUDE_VLLM=1, off by default) the
+# now 13.0.3, so if vLLM is ever turned on (INCLUDE_VLLM=1, off by default) the
 # torch/torchaudio pair has to be re-solved against the cu135 index before it
 # can be trusted. vLLM and SGLang are placeholders in this image, so nothing in
 # the default build touches this path.
@@ -325,7 +325,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # latest PyPI release at build time (same "not locked" pattern as vLLM), so a
 # new upstream release automatically triggers a rebuild.
 
-FROM nvidia/cuda:13.5.0-runtime-ubuntu24.04 AS sglang-build
+FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04 AS sglang-build
 
 ENV DEBIAN_FRONTEND=noninteractive
 ARG INCLUDE_SGLANG=0
@@ -461,7 +461,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
 
 # Runtime
 
-FROM nvidia/cuda:13.5.0-runtime-ubuntu24.04 AS runtime
+FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH}"
@@ -521,14 +521,15 @@ ARG RUN_UID=0
 # vLLM's fp8 KV cache (--kv-cache-dtype fp8) relies on FlashInfer, which
 # JIT-compiles CUDA kernels at runtime.  That needs nvcc + CUDA headers,
 # which the runtime image does not ship.  Add NVIDIA's CUDA apt repo and
-# install the CUDA 13.5 toolkit subset (the base image is 13.5.0, so the
-# packages must match it - a 13-0 toolkit here would mix runtimes).
-#   cuda-nvcc-13-5 pulls in cuda-cudart-dev-13-5, libnvvm-13-5,
-#   cuda-cudart-13-5 and cuda-nvptxcompiler-13-5 automatically; cuda-driver-dev
+# install the CUDA 13.0 toolkit subset (the base image is 13.0.3, so the
+# packages must match it - a 12-9 toolkit here would mix runtimes).
+#   cuda-nvcc-13-0 pulls in cuda-cudart-dev-13-0, libnvvm-13-0,
+#   cuda-cudart-13-0 and cuda-nvptxcompiler-13-0 automatically; cuda-driver-dev
 #   provides cuda.h for FlashInfer JIT compilation.
 #   The base image already ships libcudart.so.13, which vLLM's pinned
 #   torchaudio needs at import time.  The CUDA 13.x package suffixes are
-#   per-minor (13-0, 13-1, ... 13-5); they do not mix.
+#   per-minor (13-0, 13-1, ... 13-5); they do not mix. This image is on
+#   13-0: upstream v0.2.37 does not compile against CUDA 13.5 yet.
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     apt-get update && apt-get install -y --no-install-recommends --allow-change-held-packages \
     libgomp1 python3 python3.12-dev python3.12-venv gcc curl ca-certificates ffmpeg \
@@ -539,7 +540,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     && rm -f /usr/share/vulkan/icd.d/radeon_icd.json \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get update \
-    && apt-get install -y --no-install-recommends --allow-change-held-packages cuda-nvcc-13-5 cuda-driver-dev-13-5 \
+    && apt-get install -y --no-install-recommends --allow-change-held-packages cuda-nvcc-13-0 cuda-driver-dev-13-0 \
     && if [ "$INCLUDE_STRATA" = "1" ]; then \
            apt-get install -y --no-install-recommends libatomic1; \
        fi \
@@ -716,7 +717,7 @@ RUN cp /tmp/config.example.yaml /etc/llama-swap/config/config.yaml && \
 RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     if [ "$INCLUDE_AUDIOCPP" = "1" ]; then echo "audio.cpp: ${AUDIOCPP_COMMIT_HASH}" >> /versions.txt; else echo "audio.cpp: disabled (INCLUDE_AUDIOCPP=0)" >> /versions.txt; fi && \
     echo "llama-swap: $(cat /tmp/llama-swap-version)" >> /versions.txt && \
-    echo "cuda_version: 13.5.0" >> /versions.txt && \
+    echo "cuda_version: 13.0.3" >> /versions.txt && \
     if [ "$INCLUDE_VLLM" = "1" ]; then \
         echo "vllm: $(/opt/vllm-venv/bin/python -c 'import vllm; print(vllm.__version__)' 2>/dev/null || echo 'installed')" >> /versions.txt; \
         if [ "$INCLUDE_VLLM_OMNI" = "1" ]; then \
