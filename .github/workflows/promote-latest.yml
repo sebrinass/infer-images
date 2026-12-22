@@ -58,7 +58,7 @@ jobs:
           .venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
           export PATH=/src/Strata/.venv/bin:$PATH
           .venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release \
-            -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF -DSTRATA_EXPERIMENTAL_SM60=OFF \
+            -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=ON -DSTRATA_EXPERIMENTAL_SM60=OFF \
             -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON \
             -DGGML_CCACHE=OFF -DSTRATA_GEOMETRY=q4_lite \
             -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_SKIP_BUILD_RPATH=OFF \
