@@ -28,7 +28,7 @@ jobs:
       - name: Promote the staging image to :latest
         run: |
           set -euo pipefail
-          SRC="ghcr.io/${{ github.repository }}:latest-staging@sha256:f3ff275cbad1d77d633f69afa6abba2fbb47fdf9f2ad85098e2a558ba91f2192"
+          SRC="ghcr.io/${{ github.repository }}:latest-staging@sha256:bbc516068c078bfc09e7169c4bcc7f5ba29ab9a50a230e349720ca101b2f9f7c"
           DST="ghcr.io/${{ github.repository }}:latest"
           echo "source: $SRC"
           echo "target: $DST"
@@ -51,7 +51,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv python3-pip
           rm -rf /src/Strata
-          git clone --depth=1 --branch fix/ep2-serve-ver-guard https://github.com/sebrinass/Strata.git /src/Strata
+          git clone --depth=1 --branch ep2-on-v0.2.37 https://github.com/sebrinass/Strata.git /src/Strata
           cd /src/Strata
           python3 -m venv .venv
           .venv/bin/pip install --no-cache-dir --upgrade pip
