@@ -51,7 +51,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends git ca-certificates python3 python3-venv python3-pip
           rm -rf /src/Strata
-          git clone --depth=1 --branch ep2-on-v0.2.37 https://github.com/sebrinass/Strata.git /src/Strata
+          git clone --depth=1 --branch fix/ep2-serve-ver-guard https://github.com/sebrinass/Strata.git /src/Strata
           cd /src/Strata
           python3 -m venv .venv
           .venv/bin/pip install --no-cache-dir --upgrade pip
