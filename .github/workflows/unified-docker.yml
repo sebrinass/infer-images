@@ -234,7 +234,7 @@ jobs:
           # EP2 at all), so the default ref is that fork's merged branch. The channel
           # choice no longer drives STRATA_REF: stable/nightly only picks the vLLM
           # wheel flavour now.
-          STRATA_REF: ${{ inputs.strata_ref || 'ep2-on-main' }}
+          STRATA_REF: ${{ inputs.strata_ref || 'ep2-on-v0.2.37' }}
           VLLM_NIGHTLY: ${{ inputs.channel == 'stable' && '0' || '1' }}
           # Authenticate the api.github.com release lookups in
           # build-image.sh - anonymous calls from shared runner IPs

@@ -531,7 +531,7 @@ fi
 # fork (branch ep2-on-main). The terminal/ tree comes from the same commit,
 # so the engine and the server never disagree (install-strata.sh hashes both).
 STRATA_REPO="${STRATA_REPO:-https://github.com/sebrinass/Strata.git}"
-STRATA_REF="${STRATA_REF:-ep2-on-main}"
+STRATA_REF="${STRATA_REF:-ep2-on-v0.2.37}"
 STRATA_RELEASE_TAG=""
 if [[ "$INCLUDE_STRATA" != "1" ]]; then
     echo "strata: skipped (INCLUDE_STRATA=0)"
