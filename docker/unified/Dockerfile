@@ -130,17 +130,24 @@ ENV CCACHE_DIR=/ccache
 ENV CCACHE_MAXSIZE=2G
 ENV PATH="/usr/lib/ccache:${PATH}"
 
-# NCCL is pinned to the CUDA 13.5 build on purpose. The base image's apt
-# pin resolves libnccl2 to the version that shipped with CUDA 13.5, while the
-# UNVERSIONED libnccl-dev resolves to the newest one in the repo, whose strict
-# dependency on libnccl2 then conflicts with the pinned runtime ("Unable to
-# correct problems, you have held broken packages"). Both are pinned to the
-# same version here, so runtime and headers always match. 2.28.9-1+cuda13.0
-# is the newest NCCL built for CUDA 13.0, so this pin cannot rot.
+# NCCL is pinned on purpose. The base image's apt pin resolves libnccl2 to
+# the version that shipped with CUDA 13.0, while the UNVERSIONED libnccl-dev
+# resolves to the newest one in the repo, whose strict dependency on
+# libnccl2 then conflicts with the pinned runtime ("Unable to correct
+# problems, you have held broken packages"). Both are pinned to the same
+# version here, so runtime and headers always match. 2.28.9-1+cuda13.0 is
+# the newest NCCL built for CUDA 13.0, so this pin cannot rot.
 #
-# Driver: CUDA 13.5 needs R620 or newer for its new features; under the CUDA
-# 13.x minor-version compatibility rule an R580 driver still runs the older
-# CUDA 13 applications, but pair this image with an R620-or-newer driver.
+# One CUDA version across the whole image: the base images, the toolkit
+# subset (cuda-nvcc-13-0 / cuda-driver-dev-13-0), NCCL and versions.txt all
+# say CUDA 13.0, and the official Strata engine packages are the "cuda13"
+# flavor - built against CUDA 13.0 - so engine and runtime agree. Tela is
+# the one exception: it ships as a prebuilt cu134 archive and runs on the
+# driver, not on this runtime.
+#
+# Driver: under the CUDA 13.x minor-version compatibility rule an R580 driver
+# runs the CUDA 13.0 applications; an R620-or-newer driver (what this box has)
+# covers every 13.x feature.
 #
 # The 13.0.3 base image also HOLDS libnccl2/libnccl-dev, so moving them to
 # the pinned version needs --allow-change-held-packages. Without it apt
