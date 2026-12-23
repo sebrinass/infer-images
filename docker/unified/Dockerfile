@@ -91,8 +91,8 @@ ARG STRATA_BUILD_ENGINE=0
 # geometry (~20 min of CUDA); the v0.2.35 feed carries no CUDA q4_lite package
 # any more, so the build compiles the shape itself (STRATA_BUILD_Q4LITE_TP) and
 # this switch stays for an offline runner that still wants the signed package.
-ARG INCLUDE_Q4LITE=0
-ARG STRATA_BUILD_Q4LITE_TP=1
+ARG INCLUDE_Q4LITE=1
+ARG STRATA_BUILD_Q4LITE_TP=0
 # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) runs on the nemochonk geometry, a
 # program of its own (strata-nemochonk) that the release ships as a signed
 # package. Upstream's fetch-engines.py does not know that shape, so the image
@@ -380,8 +380,8 @@ ARG STRATA_RELEASE_TAG=""
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_STRATA_RUNTIME=1
 ARG STRATA_BUILD_ENGINE=0
-ARG INCLUDE_Q4LITE=0
-ARG STRATA_BUILD_Q4LITE_TP=1
+ARG INCLUDE_Q4LITE=1
+ARG STRATA_BUILD_Q4LITE_TP=0
 ARG INCLUDE_NEMOCHONK=0
 ARG STRATA_BUILD_VISION=1
 # The picture reader with the CUDA kernels (the GPU reader): Strata's own release
@@ -479,8 +479,8 @@ ARG INCLUDE_VLLM_OMNI=0
 ARG INCLUDE_SGLANG=0
 ARG INCLUDE_STRATA=1
 ARG STRATA_BUILD_ENGINE=0
-ARG INCLUDE_Q4LITE=0
-ARG STRATA_BUILD_Q4LITE_TP=1
+ARG INCLUDE_Q4LITE=1
+ARG STRATA_BUILD_Q4LITE_TP=0
 ARG INCLUDE_NEMOCHONK=0
 ARG INCLUDE_SD=0
 ARG INCLUDE_TELA=1
@@ -734,7 +734,7 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     else \
         echo "sglang: disabled (INCLUDE_SGLANG=0)" >> /versions.txt; \
     fi && \
-    if [ "$INCLUDE_STRATA" = "1" ]; then \
+    if [ "$INCLUDE_STRATA" = "1" ] && [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then \
         if [ -f /opt/strata/terminal/serve/server_parts/engines.py ]; then \
             grep -q STRATA_EP2 /opt/strata/terminal/serve/server_parts/engines.py \
                 || { echo "verify: the EP2 layer-split guard is missing from the serve layer" >&2; exit 1; }; \
@@ -795,6 +795,7 @@ CMD ["-config", "/etc/llama-swap/config/config.yaml", "-listen", "0.0.0.0:8080"]
 FROM runtime AS verify
 ARG INCLUDE_LLAMA=1
 ARG STRATA_BUILD_ENGINE=0
+ARG STRATA_BUILD_Q4LITE_TP=0
 ARG STRATA_BUILD_VISION=1
 ARG STRATA_BUILD_VISION_CUDA=1
 ARG INCLUDE_AUDIOCPP=1

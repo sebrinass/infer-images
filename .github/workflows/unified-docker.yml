@@ -34,10 +34,10 @@ on:
         required: false
         default: ""
       include_q4lite_tp:
-        description: "Build the Qwen4 q4_lite shape as the TP engine (qwen4-tp, two-card tensor+expert parallel)"
+        description: "Build the Qwen4 q4_lite shape as the self-built TP engine (qwen4-tp, two-card tensor+expert parallel). Off: the image uses the official release package."
         type: boolean
         required: false
-        default: true
+        default: false
       channel:
         description: "Image channel: 'stable' (upstream release tags) or 'nightly' (upstream HEAD)"
         type: choice
@@ -87,10 +87,10 @@ on:
         required: false
         default: false
       include_q4lite:
-        description: "Include Qwen4-35B-A3B engine (q4_lite, requires Strata)"
+        description: "Include Qwen4-35B-A3B engine (q4_lite, the official signed release package)"
         type: boolean
         required: false
-        default: false
+        default: true
       include_nemochonk:
         description: "Include NemoChonk-Nano-95B-A7B engine (Mistral 5 Nano, requires Strata)"
         type: boolean
@@ -234,7 +234,7 @@ jobs:
           # EP2 at all), so the default ref is that fork's merged branch. The channel
           # choice no longer drives STRATA_REF: stable/nightly only picks the vLLM
           # wheel flavour now.
-          STRATA_REF: ${{ inputs.strata_ref || 'ep2-on-v0.2.37' }}
+          STRATA_REF: ${{ inputs.strata_ref || 'latest' }}
           VLLM_NIGHTLY: ${{ inputs.channel == 'stable' && '0' || '1' }}
           # Authenticate the api.github.com release lookups in
           # build-image.sh - anonymous calls from shared runner IPs
@@ -271,10 +271,10 @@ jobs:
           # so the signed release package is OFF: the v0.2.35 feed carries no CUDA
           # q4_lite package at all. Turn INCLUDE_Q4LITE on only for an offline runner
           # that still has the signed package.
-          INCLUDE_Q4LITE: ${{ inputs.include_q4lite == true && '1' || '0' }}
+          INCLUDE_Q4LITE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_q4lite == true) && '1' || '0' }}
           # The Qwen4 TP engine: the q4_lite shape compiled from the same source
           # tree as the main engine. Default on - it is what this image serves.
-          STRATA_BUILD_Q4LITE_TP: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_q4lite_tp == true) && '1' || '0' }}
+          STRATA_BUILD_Q4LITE_TP: ${{ (github.event_name == 'workflow_dispatch' && inputs.include_q4lite_tp == true) && '1' || '0' }}
           # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) is OFF: this image serves the
           # Qwen TP engine, and the shape package is a separate signed download.
           INCLUDE_NEMOCHONK: ${{ inputs.include_nemochonk == true && '1' || '0' }}
@@ -310,9 +310,10 @@ jobs:
         if: ${{ !env.ACT && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.push_to_ghcr == true) }}
         run: |
           BASE_TAG="ghcr.io/${{ github.repository }}:latest"
+          DATE_TAG=$(date -u +%Y-%m-%d)
 
-          # One tag only: the container tracks :latest. A dated copy would be a
-          # second name for the same image, so nothing else is pushed here.
           docker push "${BASE_TAG}"
+          docker tag "${BASE_TAG}" "${BASE_TAG}-${DATE_TAG}"
+          docker push "${BASE_TAG}-${DATE_TAG}"
 
           # The rootless variant was removed on 2026-12-09.

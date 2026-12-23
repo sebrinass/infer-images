@@ -41,7 +41,7 @@ INCLUDE_Q4LITE="${INCLUDE_Q4LITE:-1}"
 # (the main engine built for that geometry) as qwen4-tp. It replaces the
 # signed release package (INCLUDE_Q4LITE), which no longer ships a CUDA
 # q4_lite package and never carried the tensor+expert parallel path.
-STRATA_BUILD_Q4LITE_TP="${STRATA_BUILD_Q4LITE_TP:-1}"
+STRATA_BUILD_Q4LITE_TP="${STRATA_BUILD_Q4LITE_TP:-0}"
 # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) runs on the nemochonk geometry, a
 # program of its own (strata-nemochonk). It comes from the same signed release
 # package the Strata build already resolves, so it costs no compile time.
@@ -530,8 +530,8 @@ fi
 # the community PR Niko1221/Strata#9420, merged onto upstream v0.2.35 on this
 # fork (branch ep2-on-main). The terminal/ tree comes from the same commit,
 # so the engine and the server never disagree (install-strata.sh hashes both).
-STRATA_REPO="${STRATA_REPO:-https://github.com/sebrinass/Strata.git}"
-STRATA_REF="${STRATA_REF:-ep2-on-v0.2.37}"
+STRATA_REPO="${STRATA_REPO:-https://github.com/Niko1221/Strata.git}"
+STRATA_REF="${STRATA_REF:-latest}"
 STRATA_RELEASE_TAG=""
 if [[ "$INCLUDE_STRATA" != "1" ]]; then
     echo "strata: skipped (INCLUDE_STRATA=0)"

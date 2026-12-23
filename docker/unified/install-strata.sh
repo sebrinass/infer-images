@@ -59,12 +59,11 @@ STRATA_REF="${1:-latest}"
 # IPs get 403) and passes the tag here; this script is otherwise called with a commit hash,
 # which has no release assets to fetch the q4_lite package from.
 STRATA_RELEASE_TAG="${2:-}"
-# The Qwen4 TP engine (two-card tensor+expert parallelism) is built from a fork:
-# upstream carries no EP2 at all - the community PR #9420 was merged onto
-# upstream v0.2.35 on this fork (branch ep2-on-main). The terminal/ tree comes
-# from the same commit, so the engine and the server agree; install-strata.sh
-# hashes both and the runtime would rebuild a mismatched pair otherwise.
-STRATA_REPO="${STRATA_REPO:-https://github.com/sebrinass/Strata.git}"
+# The Strata source tree this image is built from. Upstream by default: the
+# official release, its signed engine packages and its serve layer. The fork
+# (sebrinass/Strata) is only used when the self-built TP engine
+# (STRATA_BUILD_Q4LITE_TP=1) is wanted - upstream carries no EP2 at all.
+STRATA_REPO="${STRATA_REPO:-https://github.com/Niko1221/Strata.git}"
 STRATA_ARCH="${CMAKE_CUDA_ARCHITECTURES:-86}"
 STRATA_VISION="${STRATA_BUILD_VISION:-0}"
 STRATA_VISION_CUDA="${STRATA_BUILD_VISION_CUDA:-1}"
@@ -539,13 +538,18 @@ cp -a "$SRC"/. /install/strata/
 #     The patch is idempotent: a tree that already knows about STRATA_EP2 is
 #     left alone. ---
 ENGINES_PY=/install/strata/terminal/serve/server_parts/engines.py
-if [ -f "$ENGINES_PY" ]; then
-    "$VENV/bin/python" "$SCRIPT_DIR/patch-ep2-layer-split.py" "$ENGINES_PY" || {
-        echo "ERROR: the EP2 layer-split guard could not be applied" >&2
+if [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
+    if [ -f "$ENGINES_PY" ]; then
+        "$VENV/bin/python" "$SCRIPT_DIR/patch-ep2-layer-split.py" "$ENGINES_PY" || {
+            echo "ERROR: the EP2 layer-split guard could not be applied" >&2
+            exit 1
+        }
+    else
+        echo "ERROR: the EP2 layer-split guard needs $ENGINES_PY" >&2
         exit 1
-    }
+    fi
 else
-    echo "EP2 layer-split guard: $ENGINES_PY not found, skipped"
+    echo "EP2 layer-split guard: no TP engine in this image, skipped"
 fi
 
 # The venv was created at /src/Strata during the build, so its console scripts
