@@ -310,10 +310,8 @@ jobs:
         if: ${{ !env.ACT && (github.event_name == 'push' || github.event_name == 'schedule' || inputs.push_to_ghcr == true) }}
         run: |
           BASE_TAG="ghcr.io/${{ github.repository }}:latest"
-          DATE_TAG=$(date -u +%Y-%m-%d)
-
+          # One tag only: the container tracks :latest. A dated copy would be a
+          # second name for the same image, so nothing else is pushed here.
           docker push "${BASE_TAG}"
-          docker tag "${BASE_TAG}" "${BASE_TAG}-${DATE_TAG}"
-          docker push "${BASE_TAG}-${DATE_TAG}"
 
           # The rootless variant was removed on 2026-12-09.
