@@ -13,7 +13,7 @@ on:
       - ".github/workflows/unified-docker.yml"
 
   schedule:
-    - cron: "37 5 */3 * *"
+    - cron: "37 5 1,4,7,10,13,16,19,22,28,31 * *"
 
   workflow_dispatch:
     inputs:
@@ -92,10 +92,10 @@ on:
         required: false
         default: true
       include_nemochonk:
-        description: "Include NemoChonk-Nano-95B-A7B engine (Mistral 5 Nano, requires Strata)"
+        description: "Include NemoChonk-Nano-95B-A7B engine (Mistral 5 Nano, the official signed release package)"
         type: boolean
         required: false
-        default: false
+        default: true
       include_tela:
         description: "Include Tela (MiniMax-H3 / Ideogram 4.6 / upscalers) - replaces stable-diffusion"
         type: boolean
@@ -277,7 +277,7 @@ jobs:
           STRATA_BUILD_Q4LITE_TP: ${{ (github.event_name == 'workflow_dispatch' && inputs.include_q4lite_tp == true) && '1' || '0' }}
           # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) is OFF: this image serves the
           # Qwen TP engine, and the shape package is a separate signed download.
-          INCLUDE_NEMOCHONK: ${{ inputs.include_nemochonk == true && '1' || '0' }}
+          INCLUDE_NEMOCHONK: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_nemochonk == true) && '1' || '0' }}
           # Tela: the prebuilt release archive, pinned; cu134 needs an NVIDIA driver
           # with CUDA 13.0+.
           INCLUDE_TELA: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_tela == true) && '1' || '0' }}

@@ -97,10 +97,10 @@ ARG STRATA_BUILD_Q4LITE_TP=0
 # program of its own (strata-nemochonk) that the release ships as a signed
 # package. Upstream's fetch-engines.py does not know that shape, so the image
 # fetches it with its own fetch-nemochonk.py (same signed feed, same checks).
-# OFF by default: this image serves the Qwen TP engine, not Mistral 5 Nano.
-# The switch stays for a release whose feed carries no nemochonk package for
-# this CUDA major.
-ARG INCLUDE_NEMOCHONK=0
+# ON by default: the official signed package for this CUDA major comes with the
+# release. The switch stays for a release whose feed carries no nemochonk
+# package for this CUDA major.
+ARG INCLUDE_NEMOCHONK=1
 # SD is opt-in: default 0 keeps the historical image contents (no SD).
 ARG INCLUDE_SD=0
 # Tela: a prebuilt release archive (no compile). It replaces stable-diffusion
@@ -389,7 +389,7 @@ ARG INCLUDE_STRATA_RUNTIME=1
 ARG STRATA_BUILD_ENGINE=0
 ARG INCLUDE_Q4LITE=1
 ARG STRATA_BUILD_Q4LITE_TP=0
-ARG INCLUDE_NEMOCHONK=0
+ARG INCLUDE_NEMOCHONK=1
 ARG STRATA_BUILD_VISION=1
 # The picture reader with the CUDA kernels (the GPU reader): Strata's own release
 # packages ship it that way. The CPU-only build stays beside it, so a run config
@@ -488,7 +488,7 @@ ARG INCLUDE_STRATA=1
 ARG STRATA_BUILD_ENGINE=0
 ARG INCLUDE_Q4LITE=1
 ARG STRATA_BUILD_Q4LITE_TP=0
-ARG INCLUDE_NEMOCHONK=0
+ARG INCLUDE_NEMOCHONK=1
 ARG INCLUDE_SD=0
 ARG INCLUDE_TELA=1
 ARG TELA_VERSION=latest
