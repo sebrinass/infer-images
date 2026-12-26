@@ -175,10 +175,14 @@ ENV PATH="/usr/lib/ccache:${PATH}"
 # --allow-change-held-packages". The pinned NCCL itself only needs
 # libc6/libgcc-s1/libstdc++6, so the upgrade is self-contained.
 #
+# ninja-build is for the generator-based builds: the Basalt engine configures
+# with `cmake -G Ninja` and refuses to fall back to Makefiles.
+#
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     apt-get update && apt-get install -y --no-install-recommends --allow-change-held-packages \
     build-essential cmake git python3 python3-pip libssl-dev \
     curl ca-certificates ccache make wget \
+    ninja-build \
     gcc-14 g++-14 \
     libnccl2=2.32.7-1+cuda13.5 libnccl-dev=2.32.7-1+cuda13.5 \
     libvulkan-dev glslang-tools spirv-tools vulkan-validationlayers glslc \

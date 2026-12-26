@@ -124,6 +124,16 @@ on:
         description: "Basalt-Ampere ref: a release tag, branch or commit (empty = the newest release)"
         required: false
         default: ""
+      include_basalt_qwen4:
+        description: "Include the Qwen4-35B-A3B shape in the Basalt engine (the upstream id qwen4exp)"
+        type: boolean
+        required: false
+        default: true
+      include_basalt_mistral5:
+        description: "Include the Mistral 5 Nano shape in the Basalt engine (the upstream id mistral5)"
+        type: boolean
+        required: false
+        default: true
       build_rootless:
         description: "Removed 2026-12-09 (the re-chown cost a full extra ~20 GB layer); ignored"
         type: boolean
@@ -312,8 +322,8 @@ jobs:
           INCLUDE_BASALT: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_basalt == true) && '1' || '0' }}
           # The two shapes the engine is compiled with. Each one also decides
           # whether the matching llama-swap entry is in the baked config.
-          BASALT_QWEN4: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_basalt == true) && '1' || '0' }}
-          BASALT_MISTRAL5: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_basalt == true) && '1' || '0' }}
+          BASALT_QWEN4: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_basalt_qwen4 == true) && '1' || '0' }}
+          BASALT_MISTRAL5: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_basalt_mistral5 == true) && '1' || '0' }}
           # The Basalt-Ampere source to build: empty follows the newest release.
           BASALT_REF: ${{ inputs.basalt_ref || 'latest' }}
           # One rolling tag for the only consumer (the Llama-Swap container
