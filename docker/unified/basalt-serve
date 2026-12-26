@@ -1,0 +1,73 @@
+#!/bin/bash
+# Launch the Basalt server for llama-swap.
+#
+# The engine cannot serve from a read-only root: the server writes its
+# per-model folder (its engine log and the conversation disk tier) under
+# $HOME/.cache/basalt, and it writes the lifetime token counters to a
+# totals file NEXT TO THE CONFIG FILE. So HOME is pointed at a writable
+# directory and the config is copied there before the server starts - the
+# copy is what the totals file then lands beside.
+#
+# Usage: basalt-serve --config <file> [--port N] [other server options]
+set -euo pipefail
+
+# The writable home. /data is where this image keeps its state (the model
+# packs are mounted at /models, so /data is free for the cache and the
+# totals). BASALT_HOME overrides it for a non-default layout.
+: "${BASALT_HOME:=/data/basalt}"
+mkdir -p "${BASALT_HOME}"
+# HOME is what the server reads for its cache folder, so it has to point at
+# the writable directory - not the image's root, which may be read-only.
+HOME="${BASALT_HOME}"
+export HOME
+
+# The engine binary: /opt/basalt/bin/basalt. The engine finds its install
+# root as the directory above itself (read from /proc/self/exe), so it must
+# sit in <root>/bin - which is where install-basalt.sh stages it.
+BASALT=/opt/basalt/bin/basalt
+
+# Split the arguments: the --config pair is consumed here (the config is
+# copied before the server starts), everything else is passed through
+# untouched - the --port llama-swap adds lands there. The pass-through
+# arguments go into an array, so no word splitting or glob expansion can
+# mangle a path.
+config=""
+rest=()
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --config)
+            config="${2:-}"
+            shift 2
+            ;;
+        --config=*)
+            config="${1#--config=}"
+            shift
+            ;;
+        *)
+            rest+=("$1")
+            shift
+            ;;
+    esac
+done
+
+if [ -z "${config}" ]; then
+    echo "basalt-serve: --config <file> is required" >&2
+    exit 2
+fi
+if [ ! -x "${BASALT}" ]; then
+    echo "basalt-serve: ${BASALT} is missing (the image was built without Basalt?)" >&2
+    exit 1
+fi
+
+# Copy the config to the writable directory: the totals file is written
+# beside the config, and the image's root may be read-only. The copy keeps
+# its name, so the totals file lands next to it. The model paths inside
+# are absolute (/models/...), so the copy does not change them.
+run_config="${BASALT_HOME}/$(basename "${config}")"
+if [ "${run_config}" != "${config}" ]; then
+    cp "${config}" "${run_config}"
+fi
+
+# exec, so the server IS this process: llama-swap waits on it and stops it
+# with a signal.
+exec "${BASALT}" serve --config "${run_config}" "${rest[@]}"

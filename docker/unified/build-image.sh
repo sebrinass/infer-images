@@ -67,6 +67,17 @@ INCLUDE_HSDECIDE="${INCLUDE_HSDECIDE:-0}"
 # it is small (one .cpp + one server.py) and a pin would rot silently. Point
 # HSDECIDE_SHIM_REF at a tag/commit when a build must be reproducible.
 HSDECIDE_SHIM_REF="${HSDECIDE_SHIM_REF:-main}"
+# Basalt-Ampere: the Ampere (sm_86) fork of the Basalt engine, compiled from
+# source for the two shapes this image serves (Qwen4-35B-A3B and the Mistral 5
+# Nano). ON by default. The two model switches say which models the engine is
+# compiled with, and each one also decides whether the matching llama-swap
+# entry is in the config.
+INCLUDE_BASALT="${INCLUDE_BASALT:-1}"
+BASALT_QWEN4="${BASALT_QWEN4:-1}"
+BASALT_MISTRAL5="${BASALT_MISTRAL5:-1}"
+# The Basalt-Ampere source to build. Empty = the newest GitHub release
+# (releases/latest), resolved at build time; a tag, branch or commit pins it.
+BASALT_REF="${BASALT_REF:-}"
 # The rootless variant (container runs as an unprivileged user) is a separate
 # image layered on top of the main one. It re-chowns ~20 GB of venv files,
 # which Docker turns into a full extra copy of them in a new layer. Nothing
@@ -147,8 +158,26 @@ for arg in "$@"; do
         --hsdecide)
             INCLUDE_HSDECIDE=1
             ;;
+        --basalt)
+            INCLUDE_BASALT=1
+            ;;
+        --no-basalt)
+            INCLUDE_BASALT=0
+            ;;
+        --basalt-qwen4)
+            BASALT_QWEN4=1
+            ;;
+        --no-basalt-qwen4)
+            BASALT_QWEN4=0
+            ;;
+        --basalt-mistral5)
+            BASALT_MISTRAL5=1
+            ;;
+        --no-basalt-mistral5)
+            BASALT_MISTRAL5=0
+            ;;
         --help|-h)
-            echo "Usage: ./build-image.sh [--cuda] [--no-cache] [--no-llama] [--no-audiocpp] [--audiocpp] [--no-llama-swap] [--no-vllm] [--sglang] [--no-sglang] [--no-strata] [--vllm-omni] [--sd] [--hsdecide]"
+            echo "Usage: ./build-image.sh [--cuda] [--no-cache] [--no-llama] [--no-audiocpp] [--audiocpp] [--no-llama-swap] [--no-vllm] [--sglang] [--no-sglang] [--no-strata] [--vllm-omni] [--sd] [--hsdecide] [--no-basalt] [--no-basalt-qwen4] [--no-basalt-mistral5]"
             echo ""
             echo "Options:"
             echo "  --cuda      Build the unified CUDA image (default)"
@@ -173,6 +202,10 @@ for arg in "$@"; do
             echo "  --strata-engine  Compile the Strata main engine (Qwen3.8-Flash-Next shape)"
             echo "  --no-strata-engine  Skip that compile: Qwen4 q4_lite only (default: off)"
             echo "  --tela/--no-tela  Tela (MiniMax-H3 / Ideogram 4.6 / upscalers); replaces stable-diffusion (default: on)"
+            echo "  --no-basalt       Skip the Basalt-Ampere engine (Qwen4 + Mistral 5 Nano shapes)"
+            echo "  --basalt          Opt IN to the Basalt-Ampere engine (already the default)"
+            echo "  --no-basalt-qwen4     Skip the Qwen4-35B-A3B shape in the Basalt engine"
+            echo "  --no-basalt-mistral5  Skip the Mistral 5 Nano shape in the Basalt engine"
             echo ""
             echo "Environment variables:"
             echo "  DOCKER_IMAGE_TAG     Set custom image tag (default: infer-images:latest)"
@@ -215,6 +248,17 @@ fi
 if [[ "$INCLUDE_STRATA" == "1" && "$INCLUDE_STRATA_RUNTIME" != "1" && ( "$STRATA_BUILD_ENGINE" == "1" || "$INCLUDE_Q4LITE" == "1" || "$INCLUDE_NEMOCHONK" == "1" ) ]]; then
     echo "NOTE: a Strata shape needs the terminal runtime; forcing INCLUDE_STRATA_RUNTIME=1."
     INCLUDE_STRATA_RUNTIME=1
+fi
+
+# INCLUDE_BASALT=0 is the master switch for the Basalt engine: it takes both
+# model shapes with it, because the engine is built for exactly those two and
+# a build with neither would carry an engine that can serve no pack at all.
+if [[ "$INCLUDE_BASALT" != "1" ]]; then
+    if [[ "$BASALT_QWEN4" == "1" || "$BASALT_MISTRAL5" == "1" ]]; then
+        echo "NOTE: --no-basalt removes the whole Basalt engine; forcing both Basalt model shapes off."
+    fi
+    BASALT_QWEN4=0
+    BASALT_MISTRAL5=0
 fi
 
 # Git repository URLs
@@ -679,7 +723,10 @@ for pair in "llama.cpp:${INCLUDE_LLAMA}" \
             "Qwen4-35B-A3B (release pkg):${INCLUDE_Q4LITE}" \
             "NemoChonk-Nano-95B-A7B:${INCLUDE_NEMOCHONK}" \
             "stable-diffusion.cpp:${INCLUDE_SD}" \
-            "hs-decide:${INCLUDE_HSDECIDE}"; do
+            "hs-decide:${INCLUDE_HSDECIDE}" \
+            "Basalt engine:${INCLUDE_BASALT}" \
+            "Basalt Qwen4-35B-A3B:${BASALT_QWEN4}" \
+            "Basalt Mistral 5 Nano:${BASALT_MISTRAL5}"; do
     name="${pair%%:*}"
     val="${pair##*:}"
     if [ "$val" = "1" ]; then
@@ -718,6 +765,10 @@ BUILD_ARGS=(
     --build-arg "INCLUDE_SD=${INCLUDE_SD}"
     --build-arg "INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}"
     --build-arg "HSDECIDE_SHIM_REF=${HSDECIDE_SHIM_REF}"
+    --build-arg "INCLUDE_BASALT=${INCLUDE_BASALT}"
+    --build-arg "BASALT_QWEN4=${BASALT_QWEN4}"
+    --build-arg "BASALT_MISTRAL5=${BASALT_MISTRAL5}"
+    --build-arg "BASALT_REF=${BASALT_REF}"
     -f "${DOCKERFILE}"
 )
 # NOTE: no `-t` here on purpose. Registry (CI) builds push a STAGING tag first
@@ -771,6 +822,7 @@ EXPECTED_BINARIES=(llama-swap)
 [[ "$INCLUDE_AUDIOCPP" == "1" ]] && EXPECTED_BINARIES+=(audiocpp_server audiocpp_cli)
 [[ "$INCLUDE_VLLM" == "1" ]] && EXPECTED_BINARIES+=(vllm)
 [[ "$INCLUDE_TELA" == "1" ]] && EXPECTED_BINARIES+=(tela)
+[[ "$INCLUDE_BASALT" == "1" ]] && EXPECTED_BINARIES+=(basalt)
 
 MISSING_BINARIES=()
 for binary in "${EXPECTED_BINARIES[@]}"; do
@@ -809,6 +861,9 @@ if ! docker run --rm --entrypoint bash \
     -e INCLUDE_Q4LITE="$INCLUDE_Q4LITE" \
     -e STRATA_BUILD_Q4LITE_TP="$STRATA_BUILD_Q4LITE_TP" \
     -e INCLUDE_NEMOCHONK="$INCLUDE_NEMOCHONK" \
+    -e INCLUDE_BASALT="$INCLUDE_BASALT" \
+    -e BASALT_QWEN4="$BASALT_QWEN4" \
+    -e BASALT_MISTRAL5="$BASALT_MISTRAL5" \
     "${DOCKER_IMAGE_TAG}" -c '
     set -e
     echo "--- nvcc ---"
@@ -917,6 +972,33 @@ if ! docker run --rm --entrypoint bash \
     else
         echo "strata: disabled (INCLUDE_STRATA=0)"
     fi
+    echo "--- basalt ---"
+    if [ "$INCLUDE_BASALT" = "1" ]; then
+        # A missing engine or venv must FAIL the verification, not just skip
+        # a line: every check here is written as "test ... || exit 1".
+        test -x /opt/basalt/bin/basalt || { echo "ERROR: basalt engine missing" >&2; exit 1; }
+        test -x /opt/basalt/.venv/bin/python || { echo "ERROR: basalt venv missing" >&2; exit 1; }
+        test -d /opt/basalt/data/profiles || { echo "ERROR: basalt data/profiles missing" >&2; exit 1; }
+        echo "basalt engine: /opt/basalt/bin/basalt"
+        echo "basalt venv: ok"
+        ls -1 /opt/basalt/data/profiles | head -3
+        if [ "$BASALT_QWEN4" = "1" ]; then
+            test -f /opt/basalt/config/qwen4.json || { echo "ERROR: basalt qwen4 config missing" >&2; exit 1; }
+            echo "basalt qwen4 config: ok"
+        else
+            echo "basalt qwen4: disabled (BASALT_QWEN4=0)"
+        fi
+        if [ "$BASALT_MISTRAL5" = "1" ]; then
+            test -f /opt/basalt/config/mistral5.json || { echo "ERROR: basalt mistral5 config missing" >&2; exit 1; }
+            echo "basalt mistral5 config: ok"
+        else
+            echo "basalt mistral5: disabled (BASALT_MISTRAL5=0)"
+        fi
+        echo "--- basalt venv python ---"
+        /opt/basalt/.venv/bin/python -c "import sys; print(sys.version.split()[0])"
+    else
+        echo "basalt: disabled (INCLUDE_BASALT=0)"
+    fi
     echo "--- libvulkan_intel.so linked deps ---"
     if ldd /usr/lib/x86_64-linux-gnu/libvulkan_intel.so | grep -qi "not found"; then
         echo "ERROR: libvulkan_intel.so has missing shared library deps" >&2
@@ -945,6 +1027,7 @@ echo "  llama.cpp:            ${LLAMA_HASH}"
 echo "  audio.cpp:            ${AUDIOCPP_HASH}"
 echo "  llama-swap:           $(docker run --rm --entrypoint cat "${DOCKER_IMAGE_TAG}" /versions.txt | grep llama-swap | cut -d' ' -f2-)"
 echo "  strata:               $(docker run --rm --entrypoint cat "${DOCKER_IMAGE_TAG}" /versions.txt | grep '^strata:' | cut -d' ' -f2-)"
+echo "  basalt:               $(docker run --rm --entrypoint cat "${DOCKER_IMAGE_TAG}" /versions.txt | grep '^basalt:' | cut -d' ' -f2-)"
 echo ""
 echo "Run with:"
 echo "  docker run -it --rm --gpus all ${DOCKER_IMAGE_TAG}"

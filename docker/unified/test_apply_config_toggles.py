@@ -48,6 +48,19 @@ models:
   "my-sd":
     cmd: sd-server --model /models/sd
 
+  # basalt entries: the engine path and the per-model names
+  "basalt-qwen4":
+    cmd: >
+      /usr/local/bin/basalt-serve
+      --config /opt/basalt/config/qwen4.json
+      --port ${PORT}
+
+  "basalt-mistral5":
+    cmd: >
+      /usr/local/bin/basalt-serve
+      --config /opt/basalt/config/mistral5.json
+      --port ${PORT}
+
   # comment-trap: mentions /opt/vllm-venv in a COMMENT but runs llama-server
   "trap-entry":
     cmd: >
@@ -75,11 +88,19 @@ CASES = [
     ({"INCLUDE_STRATA": "0"}, {"strata-flash-next"}),
     ({"INCLUDE_SD": "0"}, {"my-sd"}),
     ({"INCLUDE_SD": "1"}, set()),
+    # basalt: the whole engine off takes both entries with it
+    ({"INCLUDE_BASALT": "0"}, {"basalt-qwen4", "basalt-mistral5"}),
+    # one model off takes only its own entry
+    ({"BASALT_QWEN4": "0"}, {"basalt-qwen4"}),
+    ({"BASALT_MISTRAL5": "0"}, {"basalt-mistral5"}),
+    ({"INCLUDE_BASALT": "1", "BASALT_QWEN4": "1", "BASALT_MISTRAL5": "1"}, set()),
     # everything off at once
     ({"INCLUDE_LLAMA": "0", "INCLUDE_AUDIOCPP": "0", "INCLUDE_SGLANG": "0",
-      "INCLUDE_VLLM": "0", "INCLUDE_STRATA": "0", "INCLUDE_SD": "0"},
+      "INCLUDE_VLLM": "0", "INCLUDE_STRATA": "0", "INCLUDE_SD": "0",
+      "INCLUDE_BASALT": "0"},
      {"llama", "tts", "sglang-agent", "Swift-Qwen3.8-27b", "path-vllm",
-      "strata-flash-next", "my-sd", "trap-entry"}),
+      "strata-flash-next", "my-sd", "trap-entry",
+      "basalt-qwen4", "basalt-mistral5"}),
 ]
 
 fails = 0
@@ -89,7 +110,8 @@ for env_extra, expected in CASES:
         path = fh.name
     env = dict(os.environ)
     for k in ("INCLUDE_LLAMA", "INCLUDE_AUDIOCPP", "INCLUDE_SGLANG",
-              "INCLUDE_VLLM", "INCLUDE_STRATA", "INCLUDE_SD"):
+              "INCLUDE_VLLM", "INCLUDE_STRATA", "INCLUDE_SD",
+              "INCLUDE_BASALT", "BASALT_QWEN4", "BASALT_MISTRAL5"):
         env.pop(k, None)
     env.update(env_extra)
     r = subprocess.run([sys.executable, SCRIPT, path], capture_output=True, text=True, env=env)

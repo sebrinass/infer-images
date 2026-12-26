@@ -28,3 +28,25 @@ models:
       --port ${PORT}
       --kv-cache-dtype fp8_e4m3
 
+  # Basalt-Ampere (the Ampere/sm_86 fork of the Basalt engine). It is a
+  # SECOND engine beside Strata, not a replacement: the same Qwen4-35B-A3B
+  # and the Mistral 5 Nano, served from their own .basalt packs.
+  #
+  # The weights are NOT in the image: the packs are mounted under /models, and
+  # the paths in the run configs are absolute so they survive the launcher's
+  # copy of the config. The launcher points HOME at a writable directory and
+  # copies the config there, because the server writes its per-model folder
+  # under $HOME/.cache/basalt and its token counters to a totals file next to
+  # the config.
+  "basalt-qwen4":
+    cmd: >
+      /usr/local/bin/basalt-serve
+      --config /opt/basalt/config/qwen4.json
+      --port ${PORT}
+
+  "basalt-mistral5":
+    cmd: >
+      /usr/local/bin/basalt-serve
+      --config /opt/basalt/config/mistral5.json
+      --port ${PORT}
+

@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "model": "/models/Mistral-5-Nano-Preview-MXFP4.basalt",
+      "alias": "mistral5",
+      "gpu": "0,1",
+      "gpu-mode": "peer",
+      "kv": "int8",
+      "max-context": 32768
+    }
+  ],
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8080
+  }
+}

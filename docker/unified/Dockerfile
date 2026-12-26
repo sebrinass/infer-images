@@ -12,11 +12,12 @@
 #   Strata Qwen4-35B-A3B (q4_lite)   -> INCLUDE_Q4LITE (default 1)
 #   Tela (MiniMax-H3 / Ideogram 4.6 / upscalers) -> INCLUDE_TELA (default 1)
 #   Strata NemoChonk-95B-A7B (Mistral 5 Nano) -> INCLUDE_NEMOCHONK (default 1)
+#   Basalt-Ampere (Qwen4-35B-A3B, Mistral 5 Nano) -> INCLUDE_BASALT (default 1)
 #   stable-diffusion.cpp (opt-in, OFF)      -> INCLUDE_SD
 #   Hindsight hs-decide-1-flash (opt-in,OFF)-> INCLUDE_HSDECIDE
 #
 # vLLM, vLLM-Omni and SGLang are PLACEHOLDERS as of 2026-12-18: the install
-# code is kept ready in their own CUDA 13.0 stages (they do not serve the
+# code is kept ready in their own CUDA 13 stages (they do not serve the
 # V100, so they stay on CUDA 13 exactly as before), but they are not part of
 # the default image - no live
 # config entry uses them and they are the two biggest components. They are
@@ -56,7 +57,7 @@ ARG INCLUDE_LLAMA=1
 ARG INCLUDE_AUDIOCPP=1
 ARG INCLUDE_LLAMA_SWAP=1
 # vLLM and vLLM-Omni are placeholders (default 0): the install code below is
-# ready for them in their own CUDA 13.0 stages (unchanged: they do not
+# ready for them in their own CUDA 13 stages (unchanged: they do not
 # serve the V100), but they are not part of the default image. Opt in with
 # INCLUDE_VLLM=1.
 ARG INCLUDE_VLLM=0
@@ -111,12 +112,31 @@ ARG TELA_CUDA=cu134
 # hs-decide is opt-in: a 0.8B classifier for Hindsight's consolidation triage.
 # No vLLM, no llama.cpp - see install-hsdecide.sh for why.
 ARG INCLUDE_HSDECIDE=0
+# Basalt-Ampere: the Ampere (sm_86) fork of the Basalt engine - a C++/CUDA
+# engine plus a Python server that speaks the OpenAI and Anthropic APIs. It is
+# a SECOND engine beside Strata, not a replacement: Strata serves the Qwen4
+# TP shape, Basalt serves the same Qwen4-35B-A3B and the Mistral 5 Nano from
+# their own .basalt packs (the weights stay OUT of the image - the user mounts
+# them under /models like every other weight file).
+#
+# ON by default: it is the engine this image is being built for. The two model
+# switches say WHICH models the engine is compiled with, and each one also
+# decides whether the matching llama-swap entry exists (a config entry that
+# names a model the engine cannot serve would fail at start).
+ARG INCLUDE_BASALT=1
+# Qwen4-35B-A3B on Basalt (the upstream architecture id is qwen4exp).
+ARG BASALT_QWEN4=1
+# Mistral 5 Nano on Basalt (the upstream architecture id is mistral5).
+ARG BASALT_MISTRAL5=1
+# The Basalt-Ampere source to build. Empty = the newest GitHub release
+# (releases/latest), resolved at build time; a tag, branch or commit pins it.
+ARG BASALT_REF=""
 # Builder base (CUDA devel + Vulkan SDK)
 # A single builder image that carries both the CUDA toolchain and the
 # Vulkan SDK, so llama.cpp can be compiled with GGML_CUDA + GGML_VULKAN
 # enabled at the same time (dual backend).
 
-FROM nvidia/cuda:13.0.3-devel-ubuntu24.04 AS builder-base
+FROM nvidia/cuda:13.5.1-devel-ubuntu24.04 AS builder-base
 
 # 86 - sm_86 is the Tesla A2 pair, the only cards this image targets. The
 # Tesla V100 (sm_70, Volta) is gone: CUDA 13 dropped Volta/Pascal/Maxwell, and
@@ -131,25 +151,25 @@ ENV CCACHE_MAXSIZE=2G
 ENV PATH="/usr/lib/ccache:${PATH}"
 
 # NCCL is pinned on purpose. The base image's apt pin resolves libnccl2 to
-# the version that shipped with CUDA 13.0, while the UNVERSIONED libnccl-dev
+# the version that shipped with CUDA 13.5, while the UNVERSIONED libnccl-dev
 # resolves to the newest one in the repo, whose strict dependency on
 # libnccl2 then conflicts with the pinned runtime ("Unable to correct
 # problems, you have held broken packages"). Both are pinned to the same
-# version here, so runtime and headers always match. 2.28.9-1+cuda13.0 is
-# the newest NCCL built for CUDA 13.0, so this pin cannot rot.
+# version here, so runtime and headers always match. 2.32.7-1+cuda13.5 is
+# the newest NCCL built for CUDA 13.5, so this pin cannot rot.
 #
 # One CUDA version across the whole image: the base images, the toolkit
-# subset (cuda-nvcc-13-0 / cuda-driver-dev-13-0), NCCL and versions.txt all
-# say CUDA 13.0, and the official Strata engine packages are the "cuda13"
-# flavor - built against CUDA 13.0 - so engine and runtime agree. Tela is
+# subset (cuda-nvcc-13-5 / cuda-driver-dev-13-5), NCCL and versions.txt all
+# say CUDA 13.5, and the official Strata engine packages are the "cuda13"
+# flavor - built against CUDA 13 major, so engine and runtime agree. Tela is
 # the one exception: it ships as a prebuilt cu134 archive and runs on the
 # driver, not on this runtime.
 #
 # Driver: under the CUDA 13.x minor-version compatibility rule an R580 driver
-# runs the CUDA 13.0 applications; an R620-or-newer driver (what this box has)
-# covers every 13.x feature.
+# runs the older CUDA 13.x applications; an R620-or-newer driver (what this box
+# has) covers every 13.x feature.
 #
-# The 13.0.3 base image also HOLDS libnccl2/libnccl-dev, so moving them to
+# The 13.5.1 base image also HOLDS libnccl2/libnccl-dev, so moving them to
 # the pinned version needs --allow-change-held-packages. Without it apt
 # exits 100 with "Held packages were changed and -y was used without
 # --allow-change-held-packages". The pinned NCCL itself only needs
@@ -160,7 +180,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     build-essential cmake git python3 python3-pip libssl-dev \
     curl ca-certificates ccache make wget \
     gcc-14 g++-14 \
-    libnccl2=2.28.9-1+cuda13.0 libnccl-dev=2.28.9-1+cuda13.0 \
+    libnccl2=2.32.7-1+cuda13.5 libnccl-dev=2.32.7-1+cuda13.5 \
     libvulkan-dev glslang-tools spirv-tools vulkan-validationlayers glslc \
     spirv-headers \
     && rm -rf /var/lib/apt/lists/*
@@ -234,7 +254,7 @@ RUN if [ "$INCLUDE_LLAMA_SWAP" = "1" ]; then \
 # Uses prebuilt wheels via uv — no source compilation needed.
 # vLLM's kernels are precompiled; sm_86 (Ampere) is covered by default wheels.
 
-FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04 AS vllm-build
+FROM nvidia/cuda:13.5.1-runtime-ubuntu24.04 AS vllm-build
 
 ENV DEBIAN_FRONTEND=noninteractive
 # Placeholder (not built by default): the install below is ready for a
@@ -277,7 +297,7 @@ ARG VLLM_NIGHTLY=0
 # vLLM 0.27+ pins torch==2.13.0 AND torchaudio==2.11.0.  The PyPI torch 2.13.0
 # wheel is a cu13 build, but torchaudio 2.11.0 only ships as a CUDA 12 build;
 # NOTE: the CUDA 13.x torch pairing below was solved for cu130/cu126. The base is
-# now 13.0.3, so if vLLM is ever turned on (INCLUDE_VLLM=1, off by default) the
+# now 13.5.1, so if vLLM is ever turned on (INCLUDE_VLLM=1, off by default) the
 # torch/torchaudio pair has to be re-solved against the cu135 index before it
 # can be trusted. vLLM and SGLang are placeholders in this image, so nothing in
 # the default build touches this path.
@@ -332,7 +352,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # latest PyPI release at build time (same "not locked" pattern as vLLM), so a
 # new upstream release automatically triggers a rebuild.
 
-FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04 AS sglang-build
+FROM nvidia/cuda:13.5.1-runtime-ubuntu24.04 AS sglang-build
 
 ENV DEBIAN_FRONTEND=noninteractive
 ARG INCLUDE_SGLANG=0
@@ -415,6 +435,37 @@ RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [
         mkdir -p /install/strata/terminal/.venv/bin; \
     fi
 
+# Build Basalt-Ampere: the Ampere (sm_86) fork of the Basalt engine, compiled
+# from source here and staged as the tree the engine expects at run time.
+#
+# Why a source build and not the release archive: the archive ships no .venv
+# (the user runs `uv sync` in the unpacked folder), while this image ships a
+# ready-to-run server. Building here lets the venv be made with the SYSTEM
+# python3 of this ubuntu24.04 base, which is what the runtime stage has -
+# the same rule upstream's own Dockerfile follows.
+#
+# The compile needs no GPU: the engine is built for sm_86 with no device
+# present and nothing runs CUDA during the build.
+FROM builder-base AS basalt-build
+ARG INCLUDE_BASALT=1
+ARG BASALT_QWEN4=1
+ARG BASALT_MISTRAL5=1
+# The ref to build. Empty = the newest GitHub release, resolved by
+# install-basalt.sh at build time (a tag, branch or commit pins it).
+ARG BASALT_REF=""
+COPY install-basalt.sh /build/
+# INCLUDE_BASALT=0 skips the whole build and only creates the placeholder
+# paths the runtime COPY needs, so the image stays valid without the engine.
+RUN if [ "$INCLUDE_BASALT" = "1" ]; then \
+        BASALT_QWEN4="${BASALT_QWEN4}" \
+        BASALT_MISTRAL5="${BASALT_MISTRAL5}" \
+        BASALT_ARCH="${CMAKE_CUDA_ARCHITECTURES:-86}" \
+        bash /build/install-basalt.sh "${BASALT_REF}"; \
+    else \
+        echo "Basalt off (INCLUDE_BASALT=0)"; \
+        mkdir -p /install/basalt/bin /install/basalt/serve /install/basalt/tools /install/basalt/data; \
+    fi
+
 # Build stable-diffusion.cpp (opt-in via INCLUDE_SD=1, default off).
 # Same recipe as install-sd.sh: CUDA build, binaries to /install/bin, shared
 # libs to /install/lib (runtime needs ldconfig, done in the strata RUN below).
@@ -468,7 +519,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
 
 # Runtime
 
-FROM nvidia/cuda:13.0.3-runtime-ubuntu24.04 AS runtime
+FROM nvidia/cuda:13.5.1-runtime-ubuntu24.04 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH}"
@@ -494,6 +545,13 @@ ARG INCLUDE_TELA=1
 ARG TELA_VERSION=latest
 ARG TELA_CUDA=cu134
 ARG INCLUDE_HSDECIDE=0
+# Basalt (re-declared from the global scope, like every other toggle here):
+# the runtime COPY, the launcher, the config files and /versions.txt all
+# follow these.
+ARG INCLUDE_BASALT=1
+ARG BASALT_QWEN4=1
+ARG BASALT_MISTRAL5=1
+ARG BASALT_REF=""
 ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     INCLUDE_AUDIOCPP=${INCLUDE_AUDIOCPP} \
     INCLUDE_LLAMA_SWAP=${INCLUDE_LLAMA_SWAP} \
@@ -505,7 +563,10 @@ ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     STRATA_BUILD_Q4LITE_TP=${STRATA_BUILD_Q4LITE_TP} \
     INCLUDE_NEMOCHONK=${INCLUDE_NEMOCHONK} \
     INCLUDE_SD=${INCLUDE_SD} \
-    INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE}
+    INCLUDE_HSDECIDE=${INCLUDE_HSDECIDE} \
+    INCLUDE_BASALT=${INCLUDE_BASALT} \
+    BASALT_QWEN4=${BASALT_QWEN4} \
+    BASALT_MISTRAL5=${BASALT_MISTRAL5}
 ARG LLAMA_COMMIT_HASH=unknown
 ARG AUDIOCPP_COMMIT_HASH=unknown
 ARG STRATA_COMMIT_HASH=unknown
@@ -528,15 +589,15 @@ ARG RUN_UID=0
 # vLLM's fp8 KV cache (--kv-cache-dtype fp8) relies on FlashInfer, which
 # JIT-compiles CUDA kernels at runtime.  That needs nvcc + CUDA headers,
 # which the runtime image does not ship.  Add NVIDIA's CUDA apt repo and
-# install the CUDA 13.0 toolkit subset (the base image is 13.0.3, so the
-# packages must match it - a 12-9 toolkit here would mix runtimes).
-#   cuda-nvcc-13-0 pulls in cuda-cudart-dev-13-0, libnvvm-13-0,
-#   cuda-cudart-13-0 and cuda-nvptxcompiler-13-0 automatically; cuda-driver-dev
+# install the CUDA 13.5 toolkit subset (the base image is 13.5.1, so the
+# packages must match it - a 13-0 toolkit here would mix runtimes).
+#   cuda-nvcc-13-5 pulls in cuda-cudart-dev-13-5, libnvvm-13-5,
+#   cuda-cudart-13-5 and cuda-nvptxcompiler-13-5 automatically; cuda-driver-dev
 #   provides cuda.h for FlashInfer JIT compilation.
 #   The base image already ships libcudart.so.13, which vLLM's pinned
 #   torchaudio needs at import time.  The CUDA 13.x package suffixes are
 #   per-minor (13-0, 13-1, ... 13-5); they do not mix. This image is on
-#   13-0: upstream v0.2.37 does not compile against CUDA 13.5 yet.
+#   13-5, so the runtime toolkit, the base images and NCCL all agree.
 RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     apt-get update && apt-get install -y --no-install-recommends --allow-change-held-packages \
     libgomp1 python3 python3.12-dev python3.12-venv gcc curl ca-certificates ffmpeg \
@@ -547,7 +608,7 @@ RUN printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/99retries && \
     && rm -f /usr/share/vulkan/icd.d/radeon_icd.json \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get update \
-    && apt-get install -y --no-install-recommends --allow-change-held-packages cuda-nvcc-13-0 cuda-driver-dev-13-0 \
+    && apt-get install -y --no-install-recommends --allow-change-held-packages cuda-nvcc-13-5 cuda-driver-dev-13-5 \
     && if [ "$INCLUDE_STRATA" = "1" ]; then \
            apt-get install -y --no-install-recommends libatomic1; \
        fi \
@@ -624,6 +685,45 @@ RUN mkdir -p /usr/local/cuda/include && \
 # INCLUDE_STRATA=1). ldconfig picks up the freshly copied libnccl/stub/SD libs.
 COPY --from=strata-build /install/strata /opt/strata
 COPY strata-first-setup.sh /opt/strata/first-setup.sh
+
+# Copy Basalt (the engine + the server + its venv), built for sm_86 in the
+# basalt-build stage.
+#
+# The tree lands under /opt/basalt and NOT under /usr/local/bin, because the
+# engine finds its install root as the directory ABOVE its own binary: it reads
+# the expert profiles from <root>/data/profiles and runs the server with
+# <root>/.venv's python. So the binary must sit in <root>/bin and the venv in
+# <root>/.venv - which is exactly the layout install-basalt.sh stages.
+COPY --from=basalt-build /install/basalt /opt/basalt
+
+# The bytecode is compiled HERE, as a read-only rootfs cannot take it at run
+# time: the server would fall back to compiling every module on every start.
+# unchecked-hash keeps the .pyc valid whatever the files' times are.
+RUN for d in /opt/basalt/serve /opt/basalt/tools /opt/basalt/.venv/lib; do \
+        if [ -d "$d" ]; then \
+            python3 -m compileall -q -j 0 --invalidation-mode unchecked-hash "$d"; \
+        fi; \
+    done
+
+# The launcher llama-swap calls: it points HOME at a writable directory (the
+# server writes its per-model folder under $HOME/.cache/basalt) and copies the
+# config there (the server writes the lifetime token counters to a totals file
+# NEXT TO THE CONFIG FILE, and the image's root may be read-only).
+COPY basalt-serve /usr/local/bin/basalt-serve
+# The engine symlinked onto PATH so `which basalt` finds it (the build
+# verification looks it up by name). The symlink is safe: the engine reads
+# its own path from /proc/self/exe, which the kernel resolves to the real
+# path, so it still finds /opt/basalt as its install root.
+RUN chmod 755 /usr/local/bin/basalt-serve && \
+    ln -sf /opt/basalt/bin/basalt /usr/local/bin/basalt && \
+    mkdir -p /data/basalt && \
+    chown -R ${RUN_UID}:${RUN_UID} /data/basalt
+
+# The two run configs, one per model the engine was compiled with. The model
+# paths are ABSOLUTE (/models/...), so the launcher's copy of the config keeps
+# pointing at the mounted packs.
+COPY basalt-config-qwen4.json /opt/basalt/config/qwen4.json
+COPY basalt-config-mistral5.json /opt/basalt/config/mistral5.json
 
 # Copy stable-diffusion.cpp binaries + shared libs (only when INCLUDE_SD=1;
 # otherwise both source dirs are empty placeholders and these are no-ops).
@@ -724,7 +824,7 @@ RUN cp /tmp/config.example.yaml /etc/llama-swap/config/config.yaml && \
 RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     if [ "$INCLUDE_AUDIOCPP" = "1" ]; then echo "audio.cpp: ${AUDIOCPP_COMMIT_HASH}" >> /versions.txt; else echo "audio.cpp: disabled (INCLUDE_AUDIOCPP=0)" >> /versions.txt; fi && \
     echo "llama-swap: $(cat /tmp/llama-swap-version)" >> /versions.txt && \
-    echo "cuda_version: 13.0.3" >> /versions.txt && \
+    echo "cuda_version: 13.5.1" >> /versions.txt && \
     if [ "$INCLUDE_VLLM" = "1" ]; then \
         echo "vllm: $(/opt/vllm-venv/bin/python -c 'import vllm; print(vllm.__version__)' 2>/dev/null || echo 'installed')" >> /versions.txt; \
         if [ "$INCLUDE_VLLM_OMNI" = "1" ]; then \
@@ -782,6 +882,16 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     else \
         echo "tela: disabled (INCLUDE_TELA=0)" >> /versions.txt; \
     fi && \
+    if [ "$INCLUDE_BASALT" = "1" ]; then \
+        models=""; \
+        if [ "$BASALT_QWEN4" = "1" ]; then models="${models}qwen4exp "; fi; \
+        if [ "$BASALT_MISTRAL5" = "1" ]; then models="${models}mistral5 "; fi; \
+        basalt_ref="$(cat /opt/basalt/BASALT_REF 2>/dev/null || echo "${BASALT_REF:-latest}")"; \
+        [ -n "${basalt_ref}" ] || basalt_ref="${BASALT_REF:-latest}"; \
+        echo "basalt: ${basalt_ref} (models: ${models}arch ${CMAKE_CUDA_ARCHITECTURES:-86})" >> /versions.txt; \
+    else \
+        echo "basalt: disabled (INCLUDE_BASALT=0)" >> /versions.txt; \
+    fi && \
     echo "build_timestamp: $(date -u +%Y-%m-%dT%H:%M:%SZ)" >> /versions.txt
 
 RUN mkdir -p /models && chown ${RUN_UID}:${RUN_UID} /models && \
@@ -813,6 +923,11 @@ ARG INCLUDE_SD=0
 ARG INCLUDE_TELA=1
 ARG TELA_VERSION=latest
 ARG INCLUDE_HSDECIDE=0
+# Basalt: the engine and the launcher, plus the tree the engine reads at
+# run time (the expert profiles and the server's venv).
+ARG INCLUDE_BASALT=1
+ARG BASALT_QWEN4=1
+ARG BASALT_MISTRAL5=1
 RUN set -e; \
     if [ "$INCLUDE_LLAMA_SWAP" = "1" ]; then \
         command -v llama-swap >/dev/null || { echo "verify: llama-swap MISSING" >&2; exit 1; }; \
@@ -875,5 +990,25 @@ RUN set -e; \
             exit 1; \
         fi; \
         test -x /usr/local/bin/tela || { echo "verify: tela symlink MISSING" >&2; exit 1; }; \
+    fi; \
+    if [ "$INCLUDE_BASALT" = "1" ]; then \
+        test -x /opt/basalt/bin/basalt || { echo "verify: basalt engine MISSING" >&2; exit 1; }; \
+        test -x /opt/basalt/.venv/bin/python || { echo "verify: basalt venv MISSING" >&2; exit 1; }; \
+        test -x /usr/local/bin/basalt-serve || { echo "verify: basalt-serve launcher MISSING" >&2; exit 1; }; \
+        # The engine reads the expert profiles from <root>/data/profiles and the
+        # server's own modules from <root>/serve - a tree without them starts
+        # and then fails on the first request.
+        test -d /opt/basalt/data/profiles || { echo "verify: basalt data/profiles MISSING" >&2; exit 1; }; \
+        test -d /opt/basalt/serve || { echo "verify: basalt serve tree MISSING" >&2; exit 1; }; \
+        # The venv must run: a broken one is the failure this catches.
+        /opt/basalt/.venv/bin/python -c "import numpy, jinja2, yaml, requests, tqdm, PIL" \
+            || { echo "verify: basalt venv BROKEN" >&2; exit 1; }; \
+        if [ "$BASALT_QWEN4" = "1" ]; then \
+            test -f /opt/basalt/config/qwen4.json || { echo "verify: basalt qwen4 config MISSING" >&2; exit 1; }; \
+        fi; \
+        if [ "$BASALT_MISTRAL5" = "1" ]; then \
+            test -f /opt/basalt/config/mistral5.json || { echo "verify: basalt mistral5 config MISSING" >&2; exit 1; }; \
+        fi; \
+        echo "verify: basalt ok (engine + server venv + run configs)"; \
     fi; \
     echo "verify: all required binaries present"

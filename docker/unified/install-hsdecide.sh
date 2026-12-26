@@ -10,7 +10,7 @@
 # shared-lib llama.cpp plus a ctypes shim built from hs-decide-llamacpp). That
 # keeps torch out of the image entirely: the old transformers path had to pull a
 # whole CUDA-12.6 torch stack (~5.9 GB) because no torch wheel matches this
-# image's CUDA 13.3 base.
+# image's CUDA 13.5 base.
 #
 # This stage only FETCHES the vendor's serving package - the half that renders
 # prompts from decision.json and scores the logits. The wheel is ~50 KB.

@@ -10,7 +10,7 @@ placeholders (the code is ready, the components are not built).
 - audiocpp_server for TTS and ASR (opt-in) — `--audiocpp` / `--no-audiocpp`
 - vLLM for OpenAI-compatible high-throughput serving — **placeholder**
   (`INCLUDE_VLLM=0` since 2026-12-18; the install code is ready in its own
-  CUDA 13.0 stage, which does not serve the V100 and is therefore left
+  CUDA 13 stage, which does not serve the V100 and is therefore left
   alone). Nothing in the live config needs it: hs-decide brings its own CUDA
   torch now
 - SGLang (isolated venv, **placeholder** for the same reason) — `--sglang` / `--no-sglang` (~9.5 GB)
@@ -40,6 +40,11 @@ placeholders (the code is ready, the components are not built).
   program and the mode ("gpu": true/false), so the two can be switched at
   runtime. The GPU reader keeps about 1.3 GB of VRAM while it reads, and the
   server then holds that much back from the experts.
+- Basalt-Ampere, the Ampere (sm_86) fork of the Basalt engine — the Qwen4-35B-A3B
+  and the Mistral 5 Nano shapes, compiled from source (`INCLUDE_BASALT`,
+  `--no-basalt`). A SECOND engine beside Strata, not a replacement: the packs
+  are mounted under /models like every other weight file. See the Basalt
+  section below.
 - the llama-swap binary itself (the image entrypoint) — `--no-llama-swap`
 - stable-diffusion.cpp (default-on for push/scheduled builds; `--sd` / `--no-sd` for a manual run)
 - Hindsight's hs-decide-1-flash decision model (`--hsdecide`). It no longer
@@ -68,7 +73,7 @@ Switches are also available as `INCLUDE_*` env vars (`INCLUDE_SGLANG=1
 ./build-image.sh --cuda`) and, for manually-triggered CI runs, as
 workflow_dispatch checkboxes. Push/scheduled builds include the default set
 (llama.cpp, llama-swap, Strata runtime + main engine + q4_lite, SD, audio.cpp,
-hs-decide) and leave the placeholders out (vLLM, vLLM-Omni,
+hs-decide, Basalt) and leave the placeholders out (vLLM, vLLM-Omni,
 SGLang).
 
 At build time the baked-in config has the entries of disabled components
@@ -80,7 +85,7 @@ A bind-mounted config is NOT touched — keep it in sync manually.
 
 **Rewritten 2026-12-21: the image moved to CUDA 13.5, sm_86 only.**
 
-- The base image is **`nvidia/cuda:13.5.0`** (devel + runtime), pinned. Every
+- The base image is **`nvidia/cuda:13.5.1`** (devel + runtime), pinned. Every
   segment uses it now — builder, runtime, vLLM and SGLang — so the image ships
   exactly one CUDA.
 - Everything compiled here is built for **sm_86 only**
@@ -135,3 +140,102 @@ the same time. P2P is not required — the engine probes it at startup and falls
 back to a host mailbox (measured 7.1 vs 8.4 us per all-reduce). EP2 also gives
 up the cross-card pipelined prefill, so long prompts prefill slower than the
 layer split does.
+
+## Basalt-Ampere (the Basalt engine on sm_86)
+
+The image carries a **second inference engine** beside Strata:
+`dunkman/Basalt-Ampere`, the community Ampere (`sm_86`) fork of the Basalt
+engine. It is compiled from source in its own build stage and staged under
+`/opt/basalt`, with a Python server that speaks the OpenAI and Anthropic
+APIs.
+
+It does **not** replace Strata. Strata serves the Qwen4-35B-A3B TP shape and
+the NemoChonk/Mistral 5 Nano shape from its own signed packages; Basalt
+serves the same two model families from their own `.basalt` packs. Both can
+be in the image and both have their own llama-swap entries.
+
+### Switches
+
+| Build arg | Default | What it does |
+|---|---|---|
+| `INCLUDE_BASALT` | `1` | The whole engine. `0` takes both model shapes with it. |
+| `BASALT_QWEN4` | `1` | Compiles the Qwen4-35B-A3B shape (`qwen4exp`) and keeps the `basalt-qwen4` config entry. |
+| `BASALT_MISTRAL5` | `1` | Compiles the Mistral 5 Nano shape (`mistral5`) and keeps the `basalt-mistral5` config entry. |
+| `BASALT_REF` | *(empty)* | The source to build. Empty follows the newest GitHub release (`releases/latest`); a tag, branch or commit pins it. |
+
+CLI flags: `--basalt` / `--no-basalt`, `--basalt-qwen4` / `--no-basalt-qwen4`,
+`--basalt-mistral5` / `--no-basalt-mistral5`. In CI, `include_basalt` and
+`basalt_ref` are workflow_dispatch inputs.
+
+The model switches control **both** what is compiled and what is in the
+baked llama-swap config: a shape that was left out of the build has its
+config entry commented out, so the image never names a model the engine
+cannot serve.
+
+### The weights are NOT in the image
+
+Basalt's packs are single `.basalt` files, and they are big. Download them
+yourself and mount them under `/models`, like every other weight file here:
+
+| Model | Pack file | Where from |
+|---|---|---|
+| Qwen4-35B-A3B | `Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt` | [florian862-art/Qwen4-35B-A3B-STQ-Basalt](https://huggingface.co/florian862-art/Qwen4-35B-A3B-STQ-Basalt) |
+| Mistral 5 Nano | `Mistral-5-Nano-Preview-MXFP4.basalt` | [jesdga/Mistral-5-Nano-Basalt](https://huggingface.co/jesdga/Mistral-5-Nano-Basalt) |
+
+```sh
+hf download florian862-art/Qwen4-35B-A3B-STQ-Basalt \
+  Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt --local-dir models
+hf download jesdga/Mistral-5-Nano-Basalt \
+  Mistral-5-Nano-Preview-MXFP4.basalt --local-dir models
+```
+
+**Why these two packs** (2x A2 16 GB, no NVLink):
+
+- **Qwen4**: the STQ-Trellis 3.000 bpw tier is the one built for a 16 GB
+  card - 11.40 GiB of routed experts plus ~4.5 GiB of fixed overhead, which
+  is what one A2 holds. The published NVFP4 pack needs 16.88 GiB of experts
+  and so does not fit one 16 GB card, and the next STQ tier up (4.000 bpw,
+  15.15 GiB of experts) leaves no room for the KV cache.
+- **Mistral 5 Nano**: the MXFP4 pack is the only published one (59 GB), and
+  its experts run in **peer** mode across the two cards - the second card
+  holds expert homes the first one cannot, which is what the `gpu-mode
+  peer` setting in the run config asks for.
+
+Note that the STQ (EXL3/STQ-PAIR1) expert format runs on **one GPU only** in
+this engine: the load refuses peer, split and tensor modes with STQ experts
+("EXL3/STQ experts run on one GPU only"). That is why the Qwen4 run config
+names a single card and the Mistral one names both.
+
+### Running it
+
+The baked config has two entries, both through the `basalt-serve` launcher:
+
+```yaml
+"basalt-qwen4":
+  cmd: >
+    /usr/local/bin/basalt-serve
+    --config /opt/basalt/config/qwen4.json
+    --port ${PORT}
+```
+
+The launcher exists because the engine cannot serve from a read-only root:
+it points `HOME` at `/data/basalt` (the server writes its per-model folder
+under `$HOME/.cache/basalt`) and copies the config there (the server writes
+its lifetime token counters to a totals file **next to the config**). The
+model paths inside the config are absolute (`/models/...`), so the copy keeps
+pointing at the mounted packs.
+
+### Where things live
+
+```
+/opt/basalt/bin/basalt      the engine (it finds its install root as the
+                             directory above itself, so it must stay in bin/)
+/opt/basalt/serve/          the Python server
+/opt/basalt/tools/          the tools the server imports
+/opt/basalt/data/profiles/  the expert profiles the engine reads
+/opt/basalt/.venv/          the server's Python environment
+/opt/basalt/config/         the two run configs
+/usr/local/bin/basalt-serve the launcher llama-swap calls
+/data/basalt/               HOME at run time: the cache and the totals files
+```
+

@@ -8,6 +8,7 @@ cmd line always references the engine's install path / binary:
 
     llama-server / audiocpp_server|audiocpp_cli / /opt/sglang-venv /
     /opt/vllm-venv (or `vllm serve`) / /opt/strata /
+    /opt/basalt (or the basalt-serve launcher) /
     sd-server|sd-cli
 
 Entry-name fallbacks (legacy config.example.yaml keys) are kept so older
@@ -40,6 +41,14 @@ CONTENT_RULES = [
     ("strata-q4-lite", "INCLUDE_Q4LITE"),
     ("qwen4-tp", "STRATA_BUILD_Q4LITE_TP"),
     ("strata-nemochonk", "INCLUDE_NEMOCHONK"),
+    # Basalt: the engine's install root is /opt/basalt and the launcher is
+    # basalt-serve. The two model entries are matched by their OWN names
+    # below, so a build with only one of the two models keeps the other
+    # entry out of the config.
+    ("/opt/basalt", "INCLUDE_BASALT"),
+    ("basalt-serve", "INCLUDE_BASALT"),
+    ("basalt-qwen4", "BASALT_QWEN4"),
+    ("basalt-mistral5", "BASALT_MISTRAL5"),
     ("sd-server", "INCLUDE_SD"),
     ("sd-cli", "INCLUDE_SD"),
 ]
