@@ -259,6 +259,11 @@ if [[ "$INCLUDE_BASALT" != "1" ]]; then
     fi
     BASALT_QWEN4=0
     BASALT_MISTRAL5=0
+elif [[ "$BASALT_QWEN4" != "1" && "$BASALT_MISTRAL5" != "1" ]]; then
+    # The engine is compiled with the shapes it is asked for, so an engine
+    # with neither of them could not serve a pack at all: it is not built.
+    echo "NOTE: no Basalt model shape was selected; turning the Basalt engine off."
+    INCLUDE_BASALT=0
 fi
 
 # Git repository URLs
