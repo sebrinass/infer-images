@@ -13,7 +13,7 @@ on:
       - ".github/workflows/unified-docker.yml"
 
   schedule:
-    - cron: "37 5 1,4,7,10,13,16,19,22,28,31 * *"
+    - cron: "37 5 3,6,9,12,15,18,21,24,27,30,31 * *"
 
   workflow_dispatch:
     inputs:
