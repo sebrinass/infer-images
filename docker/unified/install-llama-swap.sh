@@ -29,8 +29,16 @@ VERSION="${VERSION#v}"
 # Resolve "latest" to actual version number
 if [ "$VERSION" = "latest" ]; then
     echo "=== Resolving latest llama-swap release ==="
+    # The JSON is parsed, not grepped: without an Accept header the API
+    # answers with COMPACT json (the whole document on one line), so a
+    # grep '"tag_name"' | cut -d'"' -f4 picks the FIRST quoted field of the
+    # whole document - which is the release's "url", not its tag. That is how
+    # the 2026-12-27 build died with a 404 on
+    # .../download/vhttps://api.github.com/... . The other install scripts
+    # already parse with python3 for the same reason.
     VERSION=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" 2>/dev/null \
-        | grep '"tag_name"' | head -1 | cut -d'"' -f4 | sed 's/^v//') || true
+        | python3 -c 'import json,sys; print(json.load(sys.stdin).get("tag_name",""))' 2>/dev/null \
+        | sed 's/^v//') || true
     if [ -z "$VERSION" ]; then
         # api.github.com from a shared Actions runner IP is often 403 (the
         # anonymous rate limit): the 2026-12-10 build died right here. The tag
