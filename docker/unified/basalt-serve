@@ -58,6 +58,10 @@ if [ ! -x "${BASALT}" ]; then
     echo "basalt-serve: ${BASALT} is missing (the image was built without Basalt?)" >&2
     exit 1
 fi
+if [ ! -f "${config}" ]; then
+    echo "basalt-serve: the config ${config} does not exist" >&2
+    exit 2
+fi
 
 # Copy the config to the writable directory: the totals file is written
 # beside the config, and the image's root may be read-only. The copy keeps
@@ -65,7 +69,12 @@ fi
 # are absolute (/models/...), so the copy does not change them.
 run_config="${BASALT_HOME}/$(basename "${config}")"
 if [ "${run_config}" != "${config}" ]; then
-    cp "${config}" "${run_config}"
+    if ! cp "${config}" "${run_config}"; then
+        echo "basalt-serve: could not copy ${config} to ${run_config}" >&2
+        echo "            ${BASALT_HOME} must be writable (the server writes its cache and" >&2
+        echo "            the totals file there)" >&2
+        exit 1
+    fi
 fi
 
 # exec, so the server IS this process: llama-swap waits on it and stops it

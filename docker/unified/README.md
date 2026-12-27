@@ -202,9 +202,9 @@ hf download jesdga/Mistral-5-Nano-Basalt \
   peer` setting in the run config asks for.
 
 Note that the STQ (EXL3/STQ-PAIR1) expert format runs on **one GPU only** in
-this engine: the load refuses peer, split and tensor modes with STQ experts
-("EXL3/STQ experts run on one GPU only"). That is why the Qwen4 run config
-names a single card and the Mistral one names both.
+this engine: upstream's model page says "EXL3/STQ packs run on one GPU only
+(`--gpu-mode peer` and `split` are refused at start)". That is why the
+Qwen4 run config names a single card and the Mistral one names both.
 
 ### Running it
 
@@ -225,6 +225,23 @@ its lifetime token counters to a totals file **next to the config**). The
 model paths inside the config are absolute (`/models/...`), so the copy keeps
 pointing at the mounted packs.
 
+The port in the run configs (8080) is only a fallback: llama-swap starts the
+model with `--port ${PORT}`, and the command line wins over the config file
+(upstream's rule: "the command line wins for every model").
+
+The server binds **loopback** (`127.0.0.1`), which is upstream's own
+default. llama-swap reaches the model over localhost - its default upstream
+URL is `http://localhost:${PORT}` - and upstream refuses an api-key in a
+config file, so a config file can never make a `0.0.0.0` bind safe. To
+publish the engine directly, give it an api-key on the command line:
+
+```sh
+docker run --rm --gpus all -p 8081:8081 \
+  --entrypoint /usr/local/bin/basalt-serve IMAGE \
+  --config /opt/basalt/config/qwen4.json \
+  --host 0.0.0.0 --port 8081 --api-key YOUR_KEY
+```
+
 ### Where things live
 
 ```
@@ -232,10 +249,19 @@ pointing at the mounted packs.
                              directory above itself, so it must stay in bin/)
 /opt/basalt/serve/          the Python server
 /opt/basalt/tools/          the tools the server imports
-/opt/basalt/data/profiles/  the expert profiles the engine reads
+/opt/basalt/data/            data/profiles/*.prof (the expert profiles the
+                             engine reads, one per model shape) and
+                             data/flags.toml (the server's whole option set)
 /opt/basalt/.venv/          the server's Python environment
+/opt/basalt/uv.lock         the packages that venv must hold (the image
+                             checks the venv against it)
 /opt/basalt/config/         the two run configs
 /usr/local/bin/basalt-serve the launcher llama-swap calls
 /data/basalt/               HOME at run time: the cache and the totals files
 ```
+
+The tree is the one upstream's own Dockerfile lays down, because the engine
+reads it by that shape: the install root is the directory **above** the
+binary, the profiles are under `<root>/data/profiles` and the server runs
+with `<root>/.venv`'s python.
 
