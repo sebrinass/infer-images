@@ -180,9 +180,14 @@ fi
 rm -rf "${INSTALL}"
 mkdir -p "${INSTALL}/bin" "${INSTALL}/serve" "${INSTALL}/tools" "${INSTALL}/data"
 cp -a "${SRC}/bin/." "${INSTALL}/bin/"
-cp -a "${SRC}/serve" "${INSTALL}/serve"
-cp -a "${SRC}/tools" "${INSTALL}/tools"
-cp -a "${SRC}/data" "${INSTALL}/data"
+# The CONTENTS of each tree, not the tree itself: the target directories
+# already exist (mkdir -p above), so "cp -a src/data install/data" would copy
+# the source INTO the existing directory and stage it as data/data/profiles.
+# That is exactly what happened on 2026-12-27: the engine was built fine and
+# the image was rejected by the verify stage with "data/profiles MISSING".
+cp -a "${SRC}/serve/." "${INSTALL}/serve/"
+cp -a "${SRC}/tools/." "${INSTALL}/tools/"
+cp -a "${SRC}/data/." "${INSTALL}/data/"
 cp -a "${SRC}/pyproject.toml" "${SRC}/uv.lock" "${INSTALL}/"
 cp -a "${SRC}/.venv" "${INSTALL}/.venv"
 # The RESOLVED ref goes next to the engine: "latest" was resolved to a real tag
@@ -191,6 +196,23 @@ cp -a "${SRC}/.venv" "${INSTALL}/.venv"
 printf '%s\n' "${BASALT_REF}" > "${INSTALL}/BASALT_REF"
 [ -f "${SRC}/LICENSE" ] && cp -a "${SRC}/LICENSE" "${INSTALL}/"
 [ -f "${SRC}/THIRD_PARTY_LICENSES" ] && cp -a "${SRC}/THIRD_PARTY_LICENSES" "${INSTALL}/"
+
+# The layout is checked HERE, in the build stage: a tree the engine cannot
+# read (profiles nested one level too deep, a missing serve tree) is a build
+# error, not a runtime surprise.
+for required in "${INSTALL}/bin/basalt" "${INSTALL}/data/profiles" "${INSTALL}/serve"; do
+    if [ ! -e "${required}" ]; then
+        echo "ERROR: the staged tree is missing ${required}" >&2
+        echo "       staged layout:" >&2
+        ls -R "${INSTALL}" 2>/dev/null | head -30 >&2
+        exit 1
+    fi
+done
+# A nested copy is the failure this catches: data/data/profiles.
+if [ -d "${INSTALL}/data/data" ] || [ -d "${INSTALL}/serve/serve" ]; then
+    echo "ERROR: the staged tree has nested directories (data/data or serve/serve)" >&2
+    exit 1
+fi
 
 # The engine and the server are useless without the venv, so the build fails
 # here rather than in the runtime: a missing interpreter is a build error.
