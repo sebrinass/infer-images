@@ -1,16 +1,30 @@
 {
+  // The Qwen4-35B-A3B shape on ONE card. An STQ/EXL3 pack runs on a single
+  // GPU only: upstream's model page says "--gpu-mode peer and split are
+  // refused at start" for those experts, and a mode with one card is an
+  // error of its own - so no gpu-mode here.
   "version": 2,
   "models": [
     {
+      // The pack is mounted under /models; an absolute path survives the
+      // launcher copying this file to its writable directory.
       "model": "/models/Qwen4-35B-A3B-STQ-3.000bpw-16GB.basalt",
       "alias": "qwen4",
       "gpu": "0",
+      // int8 halves the KV cache and is what upstream recommends for this
+      // model. The context stays at 32768: the pack already fills a 16 GB
+      // card, and the engine refuses a start whose context does not fit.
       "kv": "int8",
       "max-context": 32768
     }
   ],
   "server": {
-    "host": "0.0.0.0",
+    // Loopback, the built-in default. llama-swap reaches the model over
+    // localhost (its default upstream URL is http://localhost:${PORT}), and
+    // upstream refuses an api-key in a config file - so a config file can
+    // never make a 0.0.0.0 bind safe. The port is overridden by the
+    // --port llama-swap passes.
+    "host": "127.0.0.1",
     "port": 8080
   }
 }

@@ -38,6 +38,11 @@ models:
   # copies the config there, because the server writes its per-model folder
   # under $HOME/.cache/basalt and its token counters to a totals file next to
   # the config.
+  #
+  # The run configs bind the loopback (upstream's default): llama-swap
+  # reaches the model over localhost. The port in the config is only a
+  # fallback - the --port below (llama-swap's own port for this model) wins
+  # over the config file, as upstream's command line always does.
   "basalt-qwen4":
     cmd: >
       /usr/local/bin/basalt-serve

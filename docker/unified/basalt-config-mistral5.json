@@ -1,17 +1,31 @@
 {
+  // The Mistral 5 Nano shape on TWO cards in peer mode: the main card runs
+  // every layer and the second holds expert homes the first cannot. Upstream
+  // allows peer with up to six cards for this model and refuses split;
+  // peer across two matching sm_86 cards is what the Ampere pair gives.
   "version": 2,
   "models": [
     {
+      // The pack is mounted under /models; an absolute path survives the
+      // launcher copying this file to its writable directory.
       "model": "/models/Mistral-5-Nano-Preview-MXFP4.basalt",
       "alias": "mistral5",
       "gpu": "0,1",
       "gpu-mode": "peer",
+      // int8, not the fp8 default: the fp8 path is used from sm_89 on, and
+      // this image runs on sm_86 - upstream says so for this model.
       "kv": "int8",
+      // The engine's own default for this model (32768).
       "max-context": 32768
     }
   ],
   "server": {
-    "host": "0.0.0.0",
+    // Loopback, the built-in default. llama-swap reaches the model over
+    // localhost (its default upstream URL is http://localhost:${PORT}), and
+    // upstream refuses an api-key in a config file - so a config file can
+    // never make a 0.0.0.0 bind safe. The port is overridden by the
+    // --port llama-swap passes.
+    "host": "127.0.0.1",
     "port": 8080
   }
 }
