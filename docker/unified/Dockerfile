@@ -717,9 +717,13 @@ COPY basalt-serve /usr/local/bin/basalt-serve
 # The engine symlinked onto PATH so `which basalt` finds it (the build
 # verification looks it up by name). The symlink is safe: the engine reads
 # its own path from /proc/self/exe, which the kernel resolves to the real
-# path, so it still finds /opt/basalt as its install root.
+# path, so it still finds /opt/basalt as its install root. It is only made
+# when the engine is in the image: a link to a file that is not there is a
+# broken link, and `which` would find it.
 RUN chmod 755 /usr/local/bin/basalt-serve && \
-    ln -sf /opt/basalt/bin/basalt /usr/local/bin/basalt && \
+    if [ "$INCLUDE_BASALT" = "1" ]; then \
+        ln -sf /opt/basalt/bin/basalt /usr/local/bin/basalt; \
+    fi; \
     mkdir -p /data/basalt && \
     chown -R ${RUN_UID}:${RUN_UID} /data/basalt
 
@@ -996,22 +1000,49 @@ RUN set -e; \
         test -x /usr/local/bin/tela || { echo "verify: tela symlink MISSING" >&2; exit 1; }; \
     fi; \
     if [ "$INCLUDE_BASALT" = "1" ]; then \
+        # The tree the engine reads at run time: the binaries (it finds its
+        # install root as the directory ABOVE itself), the server it runs, the
+        # tools it imports, the data it reads (the expert profiles and the
+        # flag table) and the venv it runs the server with.
         test -x /opt/basalt/bin/basalt || { echo "verify: basalt engine MISSING" >&2; exit 1; }; \
         test -x /opt/basalt/.venv/bin/python || { echo "verify: basalt venv MISSING" >&2; exit 1; }; \
         test -x /usr/local/bin/basalt-serve || { echo "verify: basalt-serve launcher MISSING" >&2; exit 1; }; \
-        # The engine reads the expert profiles from <root>/data/profiles and the
-        # server's own modules from <root>/serve - a tree without them starts
-        # and then fails on the first request.
-        test -d /opt/basalt/data/profiles || { echo "verify: basalt data/profiles MISSING" >&2; exit 1; }; \
         test -d /opt/basalt/serve || { echo "verify: basalt serve tree MISSING" >&2; exit 1; }; \
-        # The venv must run: a broken one is the failure this catches.
-        /opt/basalt/.venv/bin/python -c "import numpy, jinja2, yaml, requests, tqdm, PIL" \
-            || { echo "verify: basalt venv BROKEN" >&2; exit 1; }; \
+        test -d /opt/basalt/tools || { echo "verify: basalt tools tree MISSING" >&2; exit 1; }; \
+        test -d /opt/basalt/data/profiles || { echo "verify: basalt data/profiles MISSING" >&2; exit 1; }; \
+        test -f /opt/basalt/data/flags.toml || { echo "verify: basalt data/flags.toml MISSING (the server reads its whole option set from there)" >&2; exit 1; }; \
+        test -f /opt/basalt/uv.lock || { echo "verify: basalt uv.lock MISSING (the venv is checked against it)" >&2; exit 1; }; \
+        # The expert profile of every shape the engine was built with: it is
+        # read before any weight loads and the start is refused without it
+        # (upstream's include/basalt/core/shipped_profiles.hpp).
+        if [ "$BASALT_QWEN4" = "1" ]; then \
+            test -s /opt/basalt/data/profiles/qwen4exp-48x512.prof || { echo "verify: basalt qwen4exp expert profile MISSING" >&2; exit 1; }; \
+        fi; \
+        if [ "$BASALT_MISTRAL5" = "1" ]; then \
+            test -s /opt/basalt/data/profiles/mistral5-72x512.prof || { echo "verify: basalt mistral5 expert profile MISSING" >&2; exit 1; }; \
+        fi; \
+        # The venv against the lock file, with upstream's OWN check
+        # (serve/doctor.py): every package uv.lock pins must be installed, at
+        # that version. It names what is missing and what has another
+        # version - the venv is not "broken" but "not the one uv.lock pins".
+        ( cd /opt/basalt && .venv/bin/python -c "import sys; from serve.doctor import environment_problems; p = environment_problems(); sys.exit(chr(10).join(p) or 0)" ) \
+            || { echo "verify: basalt venv BROKEN (the packages it holds are not the ones uv.lock pins)" >&2; exit 1; }; \
+        # The packages the server imports, so a broken install (a numpy whose
+        # extension cannot load) is caught here and not on the first request.
+        /opt/basalt/.venv/bin/python -c "import numpy, jinja2, markupsafe, regex, yaml, tqdm, PIL, pypdf, psutil" \
+            || { echo "verify: basalt venv packages BROKEN" >&2; exit 1; }; \
+        # The run configs through the server's OWN reader
+        # (serve/config_check.py): a field name or a value the server would
+        # refuse is a build error, not a runtime surprise.
         if [ "$BASALT_QWEN4" = "1" ]; then \
             test -f /opt/basalt/config/qwen4.json || { echo "verify: basalt qwen4 config MISSING" >&2; exit 1; }; \
+            ( cd /opt/basalt && .venv/bin/python -m serve.config_check /opt/basalt/config/qwen4.json ) \
+                || { echo "verify: basalt qwen4 config is not valid" >&2; exit 1; }; \
         fi; \
         if [ "$BASALT_MISTRAL5" = "1" ]; then \
             test -f /opt/basalt/config/mistral5.json || { echo "verify: basalt mistral5 config MISSING" >&2; exit 1; }; \
+            ( cd /opt/basalt && .venv/bin/python -m serve.config_check /opt/basalt/config/mistral5.json ) \
+                || { echo "verify: basalt mistral5 config is not valid" >&2; exit 1; }; \
         fi; \
         echo "verify: basalt ok (engine + server venv + run configs)"; \
     fi; \

@@ -983,19 +983,37 @@ if ! docker run --rm --entrypoint bash \
         # a line: every check here is written as "test ... || exit 1".
         test -x /opt/basalt/bin/basalt || { echo "ERROR: basalt engine missing" >&2; exit 1; }
         test -x /opt/basalt/.venv/bin/python || { echo "ERROR: basalt venv missing" >&2; exit 1; }
+        test -d /opt/basalt/serve || { echo "ERROR: basalt serve tree missing" >&2; exit 1; }
+        test -d /opt/basalt/tools || { echo "ERROR: basalt tools tree missing" >&2; exit 1; }
         test -d /opt/basalt/data/profiles || { echo "ERROR: basalt data/profiles missing" >&2; exit 1; }
+        test -f /opt/basalt/data/flags.toml || { echo "ERROR: basalt data/flags.toml missing" >&2; exit 1; }
+        test -f /opt/basalt/uv.lock || { echo "ERROR: basalt uv.lock missing" >&2; exit 1; }
         echo "basalt engine: /opt/basalt/bin/basalt"
-        echo "basalt venv: ok"
         ls -1 /opt/basalt/data/profiles | head -3
+        # The venv against uv.lock, with the check upstream ships (serve/doctor.py):
+        # every package the lock pins must be installed, at that version. It
+        # names what is missing, so a broken venv is a clear error and not a
+        # mystery at the first request.
+        ( cd /opt/basalt && .venv/bin/python -c "import sys; from serve.doctor import environment_problems; p = environment_problems(); sys.exit(chr(10).join(p) or 0)" ) \
+            || { echo "ERROR: basalt venv is not the one uv.lock pins" >&2; exit 1; }
+        /opt/basalt/.venv/bin/python -c "import numpy, jinja2, markupsafe, regex, yaml, tqdm, PIL, pypdf, psutil" \
+            || { echo "ERROR: basalt venv packages broken" >&2; exit 1; }
+        echo "basalt venv: ok"
         if [ "$BASALT_QWEN4" = "1" ]; then
             test -f /opt/basalt/config/qwen4.json || { echo "ERROR: basalt qwen4 config missing" >&2; exit 1; }
-            echo "basalt qwen4 config: ok"
+            test -s /opt/basalt/data/profiles/qwen4exp-48x512.prof || { echo "ERROR: basalt qwen4 expert profile missing" >&2; exit 1; }
+            ( cd /opt/basalt && .venv/bin/python -m serve.config_check /opt/basalt/config/qwen4.json ) \
+                || { echo "ERROR: basalt qwen4 config is not valid" >&2; exit 1; }
+            echo "basalt qwen4: ok (config + expert profile)"
         else
             echo "basalt qwen4: disabled (BASALT_QWEN4=0)"
         fi
         if [ "$BASALT_MISTRAL5" = "1" ]; then
             test -f /opt/basalt/config/mistral5.json || { echo "ERROR: basalt mistral5 config missing" >&2; exit 1; }
-            echo "basalt mistral5 config: ok"
+            test -s /opt/basalt/data/profiles/mistral5-72x512.prof || { echo "ERROR: basalt mistral5 expert profile missing" >&2; exit 1; }
+            ( cd /opt/basalt && .venv/bin/python -m serve.config_check /opt/basalt/config/mistral5.json ) \
+                || { echo "ERROR: basalt mistral5 config is not valid" >&2; exit 1; }
+            echo "basalt mistral5: ok (config + expert profile)"
         else
             echo "basalt mistral5: disabled (BASALT_MISTRAL5=0)"
         fi
