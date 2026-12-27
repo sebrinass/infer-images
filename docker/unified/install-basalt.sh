@@ -51,7 +51,11 @@ BASALT_ARCH="${BASALT_ARCH:-86}"
 # no pack at all.
 BASALT_QWEN4="${BASALT_QWEN4:-1}"
 BASALT_MISTRAL5="${BASALT_MISTRAL5:-1}"
-SRC=/src/Basalt-Ampere
+# The source is built at /opt/basalt, the path the runtime tree has in the
+# image. Upstream's own Dockerfile keeps ONE fixed path in both stages and
+# says why: the venv's scripts name their absolute path, so a venv built
+# elsewhere would point at a folder the image does not have.
+SRC=/opt/basalt
 INSTALL=/install/basalt
 
 # --- resolve "latest" to the newest release tag ---------------------------------
@@ -188,7 +192,15 @@ cp -a "${SRC}/bin/." "${INSTALL}/bin/"
 cp -a "${SRC}/serve/." "${INSTALL}/serve/"
 cp -a "${SRC}/tools/." "${INSTALL}/tools/"
 cp -a "${SRC}/data/." "${INSTALL}/data/"
-cp -a "${SRC}/pyproject.toml" "${SRC}/uv.lock" "${INSTALL}/"
+# The two files that name the environment's contents. The venv is checked
+# against uv.lock at run time, so a tree without it is a broken tree.
+for f in pyproject.toml uv.lock; do
+    if [ ! -f "${SRC}/${f}" ]; then
+        echo "ERROR: the source tree has no ${f}" >&2
+        exit 1
+    fi
+    cp -a "${SRC}/${f}" "${INSTALL}/"
+done
 cp -a "${SRC}/.venv" "${INSTALL}/.venv"
 # The RESOLVED ref goes next to the engine: "latest" was resolved to a real tag
 # at build time, and the image's versions.txt must name that tag - not the word
@@ -199,12 +211,43 @@ printf '%s\n' "${BASALT_REF}" > "${INSTALL}/BASALT_REF"
 
 # The layout is checked HERE, in the build stage: a tree the engine cannot
 # read (profiles nested one level too deep, a missing serve tree) is a build
-# error, not a runtime surprise.
-for required in "${INSTALL}/bin/basalt" "${INSTALL}/data/profiles" "${INSTALL}/serve"; do
+# error, not a runtime surprise. The list is upstream's own COPY list (its
+# Dockerfile) plus the two files the engine reads by name: the flag table
+# (data/flags.toml, the server's whole option set) and the expert profiles.
+for required in \
+    "${INSTALL}/bin/basalt" \
+    "${INSTALL}/bin/basalt-bench" \
+    "${INSTALL}/bin/basalt-device" \
+    "${INSTALL}/bin/basalt-vision" \
+    "${INSTALL}/serve" \
+    "${INSTALL}/tools" \
+    "${INSTALL}/data" \
+    "${INSTALL}/data/profiles" \
+    "${INSTALL}/data/flags.toml" \
+    "${INSTALL}/.venv/bin/python" \
+    "${INSTALL}/pyproject.toml" \
+    "${INSTALL}/uv.lock"; do
     if [ ! -e "${required}" ]; then
         echo "ERROR: the staged tree is missing ${required}" >&2
         echo "       staged layout:" >&2
         ls -R "${INSTALL}" 2>/dev/null | head -30 >&2
+        exit 1
+    fi
+done
+# The expert profile of every shape this build carries: the engine reads it
+# before any weight loads and refuses the start without it (upstream's
+# include/basalt/core/shipped_profiles.hpp names the file it wants).
+profiles=""
+if [ "${BASALT_QWEN4}" = "1" ]; then
+    profiles="${profiles} qwen4exp-48x512.prof"
+fi
+if [ "${BASALT_MISTRAL5}" = "1" ]; then
+    profiles="${profiles} mistral5-72x512.prof"
+fi
+for prof in ${profiles}; do
+    if [ ! -s "${INSTALL}/data/profiles/${prof}" ]; then
+        echo "ERROR: the staged tree is missing the expert profile ${prof}" >&2
+        echo "       the engine refuses to start a model whose profile is not there" >&2
         exit 1
     fi
 done
