@@ -116,7 +116,7 @@ on:
         required: false
         default: true
       basalt_models:
-        description: "Basalt-Ampere shapes in the engine: both, one of them, or none (none = no Basalt engine). One dropdown, because GitHub allows only 25 dispatch inputs."
+        description: "Basalt-Ampere shapes in the engine: both, one of them, or none. The engine is OFF unless a shape is picked here - the default 'none' builds no Basalt engine at all. One dropdown, because GitHub allows only 25 dispatch inputs."
         type: choice
         options:
           - both
@@ -124,7 +124,7 @@ on:
           - mistral5
           - none
         required: false
-        default: both
+        default: none
       basalt_ref:
         description: "Basalt-Ampere ref: a release tag, branch or commit (empty = the newest release)"
         required: false
@@ -306,14 +306,16 @@ jobs:
           INCLUDE_HSDECIDE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_hsdecide == true) && '1' || '0' }}
           # audio.cpp is part of the default image (default-on, like SD).
           INCLUDE_AUDIOCPP: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_audiocpp == true) && '1' || '0' }}
-          # Basalt-Ampere: the Ampere (sm_86) fork of the Basalt engine. ON by
-          # default (like the other default-on components), so an auto-update
-          # never drops it; a manual run can still opt out.
-          INCLUDE_BASALT: ${{ (github.event_name != 'workflow_dispatch' || inputs.basalt_models == 'both' || inputs.basalt_models == 'qwen4' || inputs.basalt_models == 'mistral5') && '1' || '0' }}
+          # Basalt-Ampere: the Ampere (sm_86) fork of the Basalt engine. OFF by
+          # default: a push or a scheduled build does NOT carry the engine, and
+          # only a manual run that picks a shape in the basalt_models dropdown
+          # (both / qwen4 / mistral5) turns it on. Every other case - push,
+          # schedule, or a dispatch with 'none' - is '0'.
+          INCLUDE_BASALT: ${{ (github.event_name == 'workflow_dispatch' && (inputs.basalt_models == 'both' || inputs.basalt_models == 'qwen4' || inputs.basalt_models == 'mistral5')) && '1' || '0' }}
           # The two shapes the engine is compiled with. Each one also decides
           # whether the matching llama-swap entry is in the baked config.
-          BASALT_QWEN4: ${{ (github.event_name != 'workflow_dispatch' || inputs.basalt_models == 'both' || inputs.basalt_models == 'qwen4') && '1' || '0' }}
-          BASALT_MISTRAL5: ${{ (github.event_name != 'workflow_dispatch' || inputs.basalt_models == 'both' || inputs.basalt_models == 'mistral5') && '1' || '0' }}
+          BASALT_QWEN4: ${{ (github.event_name == 'workflow_dispatch' && (inputs.basalt_models == 'both' || inputs.basalt_models == 'qwen4')) && '1' || '0' }}
+          BASALT_MISTRAL5: ${{ (github.event_name == 'workflow_dispatch' && (inputs.basalt_models == 'both' || inputs.basalt_models == 'mistral5')) && '1' || '0' }}
           # The Basalt-Ampere source to build: empty follows the newest release.
           BASALT_REF: ${{ inputs.basalt_ref || 'latest' }}
           # One rolling tag for the only consumer (the Llama-Swap container

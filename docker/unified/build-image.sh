@@ -69,12 +69,13 @@ INCLUDE_HSDECIDE="${INCLUDE_HSDECIDE:-0}"
 HSDECIDE_SHIM_REF="${HSDECIDE_SHIM_REF:-main}"
 # Basalt-Ampere: the Ampere (sm_86) fork of the Basalt engine, compiled from
 # source for the two shapes this image serves (Qwen4-35B-A3B and the Mistral 5
-# Nano). ON by default. The two model switches say which models the engine is
-# compiled with, and each one also decides whether the matching llama-swap
-# entry is in the config.
-INCLUDE_BASALT="${INCLUDE_BASALT:-1}"
-BASALT_QWEN4="${BASALT_QWEN4:-1}"
-BASALT_MISTRAL5="${BASALT_MISTRAL5:-1}"
+# Nano). OFF by default: the engine is built only when it is asked for
+# (--basalt, or INCLUDE_BASALT=1). The two model switches say which models the
+# engine is compiled with, and each one also decides whether the matching
+# llama-swap entry is in the config.
+INCLUDE_BASALT="${INCLUDE_BASALT:-0}"
+BASALT_QWEN4="${BASALT_QWEN4:-0}"
+BASALT_MISTRAL5="${BASALT_MISTRAL5:-0}"
 # The Basalt-Ampere source to build. Empty = the newest GitHub release
 # (releases/latest), resolved at build time; a tag, branch or commit pins it.
 BASALT_REF="${BASALT_REF:-}"
@@ -202,8 +203,8 @@ for arg in "$@"; do
             echo "  --strata-engine  Compile the Strata main engine (Qwen3.8-Flash-Next shape)"
             echo "  --no-strata-engine  Skip that compile: Qwen4 q4_lite only (default: off)"
             echo "  --tela/--no-tela  Tela (MiniMax-H3 / Ideogram 4.6 / upscalers); replaces stable-diffusion (default: on)"
-            echo "  --no-basalt       Skip the Basalt-Ampere engine (Qwen4 + Mistral 5 Nano shapes)"
-            echo "  --basalt          Opt IN to the Basalt-Ampere engine (already the default)"
+            echo "  --no-basalt       Skip the Basalt-Ampere engine (Qwen4 + Mistral 5 Nano shapes; the default)"
+            echo "  --basalt          Opt IN to the Basalt-Ampere engine (off by default)"
             echo "  --no-basalt-qwen4     Skip the Qwen4-35B-A3B shape in the Basalt engine"
             echo "  --no-basalt-mistral5  Skip the Mistral 5 Nano shape in the Basalt engine"
             echo ""

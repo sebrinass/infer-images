@@ -12,7 +12,7 @@
 #   Strata Qwen4-35B-A3B (q4_lite)   -> INCLUDE_Q4LITE (default 1)
 #   Tela (MiniMax-H3 / Ideogram 4.6 / upscalers) -> INCLUDE_TELA (default 1)
 #   Strata NemoChonk-95B-A7B (Mistral 5 Nano) -> INCLUDE_NEMOCHONK (default 1)
-#   Basalt-Ampere (Qwen4-35B-A3B, Mistral 5 Nano) -> INCLUDE_BASALT (default 1)
+#   Basalt-Ampere (Qwen4-35B-A3B, Mistral 5 Nano) -> INCLUDE_BASALT (opt-in, OFF)
 #   stable-diffusion.cpp (opt-in, OFF)      -> INCLUDE_SD
 #   Hindsight hs-decide-1-flash (opt-in,OFF)-> INCLUDE_HSDECIDE
 #
@@ -119,15 +119,16 @@ ARG INCLUDE_HSDECIDE=0
 # their own .basalt packs (the weights stay OUT of the image - the user mounts
 # them under /models like every other weight file).
 #
-# ON by default: it is the engine this image is being built for. The two model
-# switches say WHICH models the engine is compiled with, and each one also
-# decides whether the matching llama-swap entry exists (a config entry that
-# names a model the engine cannot serve would fail at start).
-ARG INCLUDE_BASALT=1
+# OFF by default: the engine is built only when it is asked for
+# (--build-arg INCLUDE_BASALT=1). The two model switches say WHICH models the
+# engine is compiled with, and each one also decides whether the matching
+# llama-swap entry exists (a config entry that names a model the engine cannot
+# serve would fail at start).
+ARG INCLUDE_BASALT=0
 # Qwen4-35B-A3B on Basalt (the upstream architecture id is qwen4exp).
-ARG BASALT_QWEN4=1
+ARG BASALT_QWEN4=0
 # Mistral 5 Nano on Basalt (the upstream architecture id is mistral5).
-ARG BASALT_MISTRAL5=1
+ARG BASALT_MISTRAL5=0
 # The Basalt-Ampere source to build. Empty = the newest GitHub release
 # (releases/latest), resolved at build time; a tag, branch or commit pins it.
 ARG BASALT_REF=""
@@ -451,9 +452,9 @@ RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [
 # The compile needs no GPU: the engine is built for sm_86 with no device
 # present and nothing runs CUDA during the build.
 FROM builder-base AS basalt-build
-ARG INCLUDE_BASALT=1
-ARG BASALT_QWEN4=1
-ARG BASALT_MISTRAL5=1
+ARG INCLUDE_BASALT=0
+ARG BASALT_QWEN4=0
+ARG BASALT_MISTRAL5=0
 # The ref to build. Empty = the newest GitHub release, resolved by
 # install-basalt.sh at build time (a tag, branch or commit pins it).
 ARG BASALT_REF=""
@@ -552,9 +553,9 @@ ARG INCLUDE_HSDECIDE=0
 # Basalt (re-declared from the global scope, like every other toggle here):
 # the runtime COPY, the launcher, the config files and /versions.txt all
 # follow these.
-ARG INCLUDE_BASALT=1
-ARG BASALT_QWEN4=1
-ARG BASALT_MISTRAL5=1
+ARG INCLUDE_BASALT=0
+ARG BASALT_QWEN4=0
+ARG BASALT_MISTRAL5=0
 ARG BASALT_REF=""
 ENV INCLUDE_LLAMA=${INCLUDE_LLAMA} \
     INCLUDE_AUDIOCPP=${INCLUDE_AUDIOCPP} \
@@ -933,9 +934,9 @@ ARG TELA_VERSION=latest
 ARG INCLUDE_HSDECIDE=0
 # Basalt: the engine and the launcher, plus the tree the engine reads at
 # run time (the expert profiles and the server's venv).
-ARG INCLUDE_BASALT=1
-ARG BASALT_QWEN4=1
-ARG BASALT_MISTRAL5=1
+ARG INCLUDE_BASALT=0
+ARG BASALT_QWEN4=0
+ARG BASALT_MISTRAL5=0
 RUN set -e; \
     if [ "$INCLUDE_LLAMA_SWAP" = "1" ]; then \
         command -v llama-swap >/dev/null || { echo "verify: llama-swap MISSING" >&2; exit 1; }; \

@@ -42,9 +42,10 @@ placeholders (the code is ready, the components are not built).
   server then holds that much back from the experts.
 - Basalt-Ampere, the Ampere (sm_86) fork of the Basalt engine — the Qwen4-35B-A3B
   and the Mistral 5 Nano shapes, compiled from source (`INCLUDE_BASALT`,
-  `--no-basalt`). A SECOND engine beside Strata, not a replacement: the packs
-  are mounted under /models like every other weight file. See the Basalt
-  section below.
+  `--no-basalt`). **Off by default** (the engine is built only when a build
+  asks for it), but nothing was removed — one switch turns it back on. A
+  SECOND engine beside Strata, not a replacement: the packs are mounted under
+  /models like every other weight file. See the Basalt section below.
 - the llama-swap binary itself (the image entrypoint) — `--no-llama-swap`
 - stable-diffusion.cpp (default-on for push/scheduled builds; `--sd` / `--no-sd` for a manual run)
 - Hindsight's hs-decide-1-flash decision model (`--hsdecide`). It no longer
@@ -73,8 +74,9 @@ Switches are also available as `INCLUDE_*` env vars (`INCLUDE_SGLANG=1
 ./build-image.sh --cuda`) and, for manually-triggered CI runs, as
 workflow_dispatch checkboxes. Push/scheduled builds include the default set
 (llama.cpp, llama-swap, Strata runtime + main engine + q4_lite, SD, audio.cpp,
-hs-decide, Basalt) and leave the placeholders out (vLLM, vLLM-Omni,
-SGLang).
+hs-decide) and leave the placeholders out (vLLM, vLLM-Omni, SGLang). The
+Basalt engine is **not** part of that set: it is off by default, and only a
+manual run that picks a shape in the `basalt_models` dropdown turns it on.
 
 At build time the baked-in config has the entries of disabled components
 commented out automatically (matched by what the entry's cmd invokes, not by
@@ -143,11 +145,24 @@ layer split does.
 
 ## Basalt-Ampere (the Basalt engine on sm_86)
 
-The image carries a **second inference engine** beside Strata:
-`dunkman/Basalt-Ampere`, the community Ampere (`sm_86`) fork of the Basalt
-engine. It is compiled from source in its own build stage and staged under
-`/opt/basalt`, with a Python server that speaks the OpenAI and Anthropic
-APIs.
+**Off by default.** The Ampere fork did not pay off in the user tests yet, so
+the engine is not built any more — but nothing was deleted: the install
+script, the run configs, the launcher and the docs below all stay in the
+tree, and one switch turns the engine back on:
+
+- locally: `--basalt` on the command line, or `INCLUDE_BASALT=1` as an env
+  var (`--basalt-qwen4` / `--basalt-mistral5` pick the shapes);
+- in CI: the `basalt_models` dropdown of a manual run (both / qwen4 /
+  mistral5; `none` builds no engine, and that is the default).
+
+A build without the engine carries no Basalt binaries, and the two
+`basalt-*` entries are commented out of the baked llama-swap config.
+
+With the engine enabled, the image carries a **second inference engine**
+beside Strata: `dunkman/Basalt-Ampere`, the community Ampere (`sm_86`) fork
+of the Basalt engine. It is compiled from source in its own build stage and
+staged under `/opt/basalt`, with a Python server that speaks the OpenAI and
+Anthropic APIs.
 
 It does **not** replace Strata. Strata serves the Qwen4-35B-A3B TP shape and
 the NemoChonk/Mistral 5 Nano shape from its own signed packages; Basalt
@@ -158,14 +173,15 @@ be in the image and both have their own llama-swap entries.
 
 | Build arg | Default | What it does |
 |---|---|---|
-| `INCLUDE_BASALT` | `1` | The whole engine. `0` takes both model shapes with it. |
-| `BASALT_QWEN4` | `1` | Compiles the Qwen4-35B-A3B shape (`qwen4exp`) and keeps the `basalt-qwen4` config entry. |
-| `BASALT_MISTRAL5` | `1` | Compiles the Mistral 5 Nano shape (`mistral5`) and keeps the `basalt-mistral5` config entry. |
+| `INCLUDE_BASALT` | `0` | The whole engine. `0` (the default) takes both model shapes with it. |
+| `BASALT_QWEN4` | `0` | Compiles the Qwen4-35B-A3B shape (`qwen4exp`) and keeps the `basalt-qwen4` config entry. |
+| `BASALT_MISTRAL5` | `0` | Compiles the Mistral 5 Nano shape (`mistral5`) and keeps the `basalt-mistral5` config entry. |
 | `BASALT_REF` | *(empty)* | The source to build. Empty follows the newest GitHub release (`releases/latest`); a tag, branch or commit pins it. |
 
 CLI flags: `--basalt` / `--no-basalt`, `--basalt-qwen4` / `--no-basalt-qwen4`,
-`--basalt-mistral5` / `--no-basalt-mistral5`. In CI, `include_basalt` and
-`basalt_ref` are workflow_dispatch inputs.
+`--basalt-mistral5` / `--no-basalt-mistral5`. In CI, `basalt_models`
+(both / qwen4 / mistral5 / none, default none) and `basalt_ref` are
+workflow_dispatch inputs.
 
 The model switches control **both** what is compiled and what is in the
 baked llama-swap config: a shape that was left out of the build has its
@@ -208,7 +224,8 @@ Qwen4 run config names a single card and the Mistral one names both.
 
 ### Running it
 
-The baked config has two entries, both through the `basalt-serve` launcher:
+The baked config has two entries, both through the `basalt-serve` launcher
+(with the engine off, both are commented out):
 
 ```yaml
 "basalt-qwen4":
