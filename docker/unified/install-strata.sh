@@ -22,8 +22,9 @@
 #        (default 1: fetched as the signed package the release ships, not built)
 #        STRATA_BUILD_Q4LITE_TP=1 builds Qwen4-35B-A3B's q4_lite shape HERE, from
 #        the same source tree, as the TP engine (qwen4-tp: the main engine
-#        compiled for the q4_lite geometry, carrying the two-card tensor+expert
-#        parallel path). Default 1. INCLUDE_Q4LITE=0 turns the signed package off.
+#        compiled for the q4_lite geometry, so it carries upstream's TP=2
+#        path - the released q4_lite package is built before that merge).
+#        Default 1: it replaces the signed release package.
 #        STRATA_BUILD_NEMOCHONK=1 also stages NemoChonk-Nano-95B-A7B's nemochonk
 #        shape engine (default 1: the signed release package as well, fetched by
 #        this image's own fetch-nemochonk.py - upstream's fetch-engines.py does
@@ -59,10 +60,9 @@ STRATA_REF="${1:-latest}"
 # IPs get 403) and passes the tag here; this script is otherwise called with a commit hash,
 # which has no release assets to fetch the q4_lite package from.
 STRATA_RELEASE_TAG="${2:-}"
-# The Strata source tree this image is built from. Upstream by default: the
-# official release, its signed engine packages and its serve layer. The fork
-# (sebrinass/Strata) is only used when the self-built TP engine
-# (STRATA_BUILD_Q4LITE_TP=1) is wanted - upstream carries no EP2 at all.
+# The Strata source tree this image is built from: the official upstream
+# (Niko1221/Strata) - its release tag, its signed engine packages and its
+# serve layer. The self-built TP engine is compiled from the same tree.
 STRATA_REPO="${STRATA_REPO:-https://github.com/Niko1221/Strata.git}"
 STRATA_ARCH="${CMAKE_CUDA_ARCHITECTURES:-86}"
 STRATA_VISION="${STRATA_BUILD_VISION:-0}"
@@ -71,8 +71,9 @@ STRATA_SPLIT="${STRATA_BUILD_SPLIT:-0}"
 STRATA_BUILD_Q4LITE="${STRATA_BUILD_Q4LITE:-1}"
 # Qwen4-35B-A3B on the TP engine: the q4_lite geometry COMPILED here (the main
 # engine built for that shape) instead of fetched as a signed release package.
-# Two reasons: the release feed stopped carrying a CUDA q4_lite package, and
-# the EP2 path only ever existed in source - no released binary has it.
+# One reason: the released q4_lite package (engine 0.1.100) is built BEFORE
+# upstream's TP=2 merge, so only a locally compiled q4_lite engine carries the
+# tensor-parallel path. Upstream v0.2.48+ has it in source.
 STRATA_BUILD_Q4LITE_TP="${STRATA_BUILD_Q4LITE_TP:-1}"
 STRATA_BUILD_NEMOCHONK="${STRATA_BUILD_NEMOCHONK:-1}"
 # 0 = do not compile the main engine (Qwen3.8-Flash-Next shape) and do not ship
@@ -188,8 +189,9 @@ fi
 #     flash_next engine and the q4_lite one cannot share one. The program keeps
 #     the name `strata` inside its own tree; the staged copy is renamed
 #     qwen4-tp so it cannot be mistaken for the flash_next engine staged as
-#     `strata`. The TP switch itself (STRATA_EP2=1) is set in the run config at
-#     start, not here. ---
+#     `strata`. Upstream's TP=2 needs no switch: the q4_lite engine turns it on
+#     by itself on a matched 2-GPU pair (--tp auto is its default) and drops
+#     the serve layer's --layer-split auto by itself. ---
 if [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
     cd "$SRC"
     "$VENV/bin/cmake" -G Ninja -S engine -B build-q4lite -DCMAKE_BUILD_TYPE=Release \
@@ -430,8 +432,10 @@ fi
 #     CMake project the main one never builds). Strata ships that pair as a signed
 #     package in every release, so fetch it from the tag the engine came from:
 #     no second geometry compile, no pin, and the package carries the machine
-#     code of this CUDA major. OFF by default now (the v0.2.35 feed carries no
-#     CUDA q4_lite package): the shape is COMPILED here instead, as qwen4-tp.
+#     code of this CUDA major. It is the FALLBACK: when the TP engine is built
+#     here (STRATA_BUILD_Q4LITE_TP=1, the default) this package is skipped -
+#     one shape folder, one engine, so component:strata-q4-lite never has two
+#     candidates to choose between.
 #     carry it). The flavor follows the base image's CUDA major (cudamajor).
 #     Where the runtime looks: components/shapes/<shape>/engine/<folder>/ - beside
 #     components/engine/, never inside it (shape_engine.py refuses a copy there).
@@ -448,7 +452,7 @@ if [ -z "$pkg_tag" ]; then
     esac
 fi
 
-if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
+if [ "$STRATA_BUILD_Q4LITE" = "1" ] && [ "$STRATA_BUILD_Q4LITE_TP" != "1" ]; then
     q4_tag="$pkg_tag"
     [ -n "$q4_tag" ] || {
         echo "ERROR: STRATA_BUILD_Q4LITE=1 needs the release tag the engine came from." >&2
@@ -472,6 +476,11 @@ if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
     cp -a "$q4_shape"/. "$components/shapes/q4_lite/engine/"
     rm -rf "$q4_out"
     echo "q4_lite staged: $(ls -1 "$components"/shapes/q4_lite/engine/)"
+elif [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
+    # The self-built TP engine IS the q4_lite shape engine, and it carries the
+    # TP=2 path the released package does not have. The signed package is
+    # skipped here so the shape folder holds exactly one engine.
+    echo "q4_lite: the self-built TP engine (qwen4-tp) replaces the signed package"
 fi
 
 # --- NemoChonk-Nano-95B-A7B (Mistral 5 Nano): the nemochonk geometry is a
@@ -530,27 +539,11 @@ rm -rf build build-q4lite build-vision build-vision-cuda build-split
 mkdir -p /install/strata
 cp -a "$SRC"/. /install/strata/
 
-# --- EP2 and the layer split: the serve layer turns a multi-GPU config into a
-#     layer split by itself, and the engine refuses --layer-split beside
-#     STRATA_EP2=1 ("STRATA_EP2=1 cannot be combined with --layer-split"). Teach
-#     the serve layer to leave the split alone while EP2 is on, so the TP engine
-#     starts without anyone hand-editing the file inside the running container.
-#     The patch is idempotent: a tree that already knows about STRATA_EP2 is
-#     left alone. ---
-ENGINES_PY=/install/strata/terminal/serve/server_parts/engines.py
-if [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
-    if [ -f "$ENGINES_PY" ]; then
-        "$VENV/bin/python" "$SCRIPT_DIR/patch-ep2-layer-split.py" "$ENGINES_PY" || {
-            echo "ERROR: the EP2 layer-split guard could not be applied" >&2
-            exit 1
-        }
-    else
-        echo "ERROR: the EP2 layer-split guard needs $ENGINES_PY" >&2
-        exit 1
-    fi
-else
-    echo "EP2 layer-split guard: no TP engine in this image, skipped"
-fi
+# --- The serve layer and the layer split: the serve layer turns a multi-GPU
+#     config into a layer split by itself (--layer-split auto). Upstream's TP=2
+#     engine accepts that value and drops the split by itself once TP=2 is
+#     active (its --tp auto is the default on a matched 2-GPU pair), so the
+#     tree needs no patch here. ---
 
 # The venv was created at /src/Strata during the build, so its console scripts
 # (cmake, ninja, ...) carry that path in their shebang and fail with "not found"

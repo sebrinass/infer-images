@@ -72,28 +72,28 @@ ARG INCLUDE_SGLANG=0
 #                           Off = that shape is not shipped and ~20 min of CUDA
 #                           compile is skipped; the terminal runtime stays.
 #   INCLUDE_Q4LITE          Qwen4-35B-A3B's q4_lite shape, fetched as the signed
-#                           release package (no compile). OFF by default: the
-#                           release feed stopped carrying a CUDA q4_lite package,
-#                           and the TP engine below replaces it anyway.
+#                           release package (no compile). The FALLBACK: with the
+#                           TP engine on (the default) this package is skipped,
+#                           so one shape folder holds exactly one engine.
 #   STRATA_BUILD_Q4LITE_TP  Qwen4-35B-A3B on the TP engine: the q4_lite shape
 #                           COMPILED from the same source tree as the main
 #                           engine (the main engine built for that geometry) and
-#                           staged as qwen4-tp. It carries the two-card
-#                           tensor+expert parallel path (EP2), which no released
-#                           binary has. Default on.
+#                           staged as qwen4-tp. It carries upstream's TP=2 path
+#                           (v0.2.48+), which the released q4_lite package
+#                           (built before that merge) does not have. Default on.
 # INCLUDE_STRATA stays the master switch: 0 turns the runtime and every shape
 # off with it.
 ARG INCLUDE_STRATA=1
 ARG INCLUDE_STRATA_RUNTIME=1
 ARG STRATA_BUILD_ENGINE=0
 # Qwen4-35B-A3B runs on the q4_lite geometry, a SECOND program beside the engine
-# that engine/CMakeLists.txt does not build. Strata used to publish that pair as
-# a signed package and the build fetched it instead of compiling a second
-# geometry (~20 min of CUDA); the v0.2.35 feed carries no CUDA q4_lite package
-# any more, so the build compiles the shape itself (STRATA_BUILD_Q4LITE_TP) and
-# this switch stays for an offline runner that still wants the signed package.
+# that engine/CMakeLists.txt does not build. Strata publishes that pair as a
+# signed package and the build can fetch it instead of compiling a second
+# geometry (~20 min of CUDA); but the released package is built before
+# upstream's TP=2 merge, so the build compiles the shape itself
+# (STRATA_BUILD_Q4LITE_TP) and this switch stays for a fallback run.
 ARG INCLUDE_Q4LITE=1
-ARG STRATA_BUILD_Q4LITE_TP=0
+ARG STRATA_BUILD_Q4LITE_TP=1
 # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) runs on the nemochonk geometry, a
 # program of its own (strata-nemochonk) that the release ships as a signed
 # package. Upstream's fetch-engines.py does not know that shape, so the image
@@ -394,8 +394,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # Build Strata: native C++/CUDA Qwen engine (sm_86: the Tesla A2 pair) + the
 # Python venv. Two engines come out of the same source tree: the flash_next
-# one (strata) and the q4_lite one for Qwen4-35B-A3B (qwen4-tp, carrying the
-# two-card tensor+expert parallel path).
+# one (strata) and the q4_lite one for Qwen4-35B-A3B (qwen4-tp, carrying
+# upstream's 2-GPU TP=2 path).
 # No torch, no CUDA pip wheels - the engine links this image's CUDA libs, so
 # the image delta is ~1 GB (vs ~30 GB for the SGLang venv). Compiled here like
 # llama.cpp; the runtime only executes the binary.
@@ -413,7 +413,7 @@ ARG INCLUDE_STRATA=1
 ARG INCLUDE_STRATA_RUNTIME=1
 ARG STRATA_BUILD_ENGINE=0
 ARG INCLUDE_Q4LITE=1
-ARG STRATA_BUILD_Q4LITE_TP=0
+ARG STRATA_BUILD_Q4LITE_TP=1
 ARG INCLUDE_NEMOCHONK=1
 ARG STRATA_BUILD_VISION=1
 # The picture reader with the CUDA kernels (the GPU reader): Strata's own release
@@ -421,7 +421,7 @@ ARG STRATA_BUILD_VISION=1
 # can pick either (the "vision" section of the run config names the program).
 ARG STRATA_BUILD_VISION_CUDA=1
 ARG STRATA_BUILD_SPLIT=0
-COPY install-strata.sh fetch-nemochonk.py patch-ep2-layer-split.py /build/
+COPY install-strata.sh fetch-nemochonk.py /build/
 # INCLUDE_STRATA=0 skips the apt deps + the whole build and only creates the
 # placeholder paths the runtime COPY needs.
 RUN if [ "$INCLUDE_STRATA" = "1" ] && { [ "$INCLUDE_STRATA_RUNTIME" = "1" ] || [ "$STRATA_BUILD_ENGINE" = "1" ] || [ "$INCLUDE_Q4LITE" = "1" ] || [ "$INCLUDE_NEMOCHONK" = "1" ]; }; then \
@@ -543,7 +543,7 @@ ARG INCLUDE_SGLANG=0
 ARG INCLUDE_STRATA=1
 ARG STRATA_BUILD_ENGINE=0
 ARG INCLUDE_Q4LITE=1
-ARG STRATA_BUILD_Q4LITE_TP=0
+ARG STRATA_BUILD_Q4LITE_TP=1
 ARG INCLUDE_NEMOCHONK=1
 ARG INCLUDE_SD=0
 ARG INCLUDE_TELA=1
@@ -851,14 +851,20 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
         echo "sglang: disabled (INCLUDE_SGLANG=0)" >> /versions.txt; \
     fi && \
     if [ "$INCLUDE_STRATA" = "1" ] && [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then \
-        if [ -f /opt/strata/terminal/serve/server_parts/engines.py ]; then \
-            grep -q STRATA_EP2 /opt/strata/terminal/serve/server_parts/engines.py \
-                || { echo "verify: the EP2 layer-split guard is missing from the serve layer" >&2; exit 1; }; \
-            echo "verify: EP2 layer-split guard present"; \
-        fi; \
+        tp_exe=$(find /opt/strata/components/shapes/q4_lite/engine -type f -name qwen4-tp | head -1); \
+        [ -n "$tp_exe" ] \
+            || { echo "verify: the qwen4-tp engine is missing from the q4_lite shape" >&2; exit 1; }; \
+        grep -a -q -- "--tp" "$tp_exe" \
+            || { echo "verify: the qwen4-tp engine carries no TP=2 path" >&2; exit 1; }; \
+        echo "verify: qwen4-tp engine carries the TP=2 path"; \
     fi; \
     if [ "$INCLUDE_STRATA" = "1" ]; then \
         echo "strata: ${STRATA_COMMIT_HASH} (engine arch ${CMAKE_CUDA_ARCHITECTURES:-86})" >> /versions.txt; \
+        if [ -n "$(find /opt/strata/components/shapes/q4_lite/engine -type f -name qwen4-tp | head -1)" ]; then \
+            echo "qwen4-tp: built (TP=2, q4_lite geometry)" >> /versions.txt; \
+        else \
+            echo "qwen4-tp: not built" >> /versions.txt; \
+        fi; \
         if [ -x /opt/strata/terminal/engine/strata-split ]; then \
             echo "strata-split: built (2 cards)" >> /versions.txt; \
         else \
@@ -921,7 +927,7 @@ CMD ["-config", "/etc/llama-swap/config/config.yaml", "-listen", "0.0.0.0:8080"]
 FROM runtime AS verify
 ARG INCLUDE_LLAMA=1
 ARG STRATA_BUILD_ENGINE=0
-ARG STRATA_BUILD_Q4LITE_TP=0
+ARG STRATA_BUILD_Q4LITE_TP=1
 ARG STRATA_BUILD_VISION=1
 ARG STRATA_BUILD_VISION_CUDA=1
 ARG INCLUDE_AUDIOCPP=1

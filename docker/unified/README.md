@@ -22,16 +22,16 @@ placeholders (the code is ready, the components are not built).
     CUDA (sm_86 since 2026-12-21). Default-on for push and scheduled builds;
   - Qwen4-35B-A3B on the **TP engine** (`STRATA_BUILD_Q4LITE_TP`) — the same
     source tree compiled for the q4_lite geometry and staged as `qwen4-tp`,
-    carrying the two-card tensor+expert parallel path (EP2). Another ~20 min of
+    carrying upstream's 2-GPU **TP=2** path (v0.2.48+). Another ~20 min of
     CUDA. Default-on;
   - Qwen4-35B-A3B from the signed release package (`INCLUDE_Q4LITE`,
-    `--q4lite` / `--no-q4lite`) — OFF by default: the v0.2.35 feed carries no
-    CUDA q4_lite package, and no released binary has the TP path anyway.
+    `--q4lite` / `--no-q4lite`) — the **fallback**: when the TP engine is on
+    (the default) this package is skipped, so the shape folder holds exactly
+    one engine.
   `--no-strata` remains the master switch and turns all three off.
 
-  The Strata source is a **fork** (`sebrinass/Strata`, branch `ep2-on-main`):
-  upstream carries no EP2 at all — the community PR Niko1221/Strata#9420 was
-  merged onto upstream v0.2.35 there. `STRATA_REF` in the workflow overrides it.
+  The Strata source is the **official upstream** (`Niko1221/Strata`), always by
+  its newest release tag. `STRATA_REF` in the workflow overrides it.
 - Strata's picture reader (`STRATA_BUILD_VISION`, `STRATA_BUILD_VISION_CUDA`):
   two programs in `/opt/strata/terminal/engine/`. `strata-vision` is the CUDA
   build (as in Strata's own release packages): `--gpu` reads pictures on the
@@ -118,30 +118,25 @@ Qwen4-35B-A3B runs on the q4_lite geometry. This image **compiles** that
 shape from the same source tree as the main engine instead of downloading a
 signed package, and stages it as `qwen4-tp`:
 
-- the release feed stopped carrying a CUDA q4_lite package (v0.2.35 has HIP
-  and macOS builds only), so there was nothing left to download;
-- the **TP (tensor + expert parallel) path** — two cards working on every
-  layer instead of taking turns — only ever existed in source. It is the
-  community PR Niko1221/Strata#9420, merged onto upstream v0.2.35 on the fork
-  `sebrinass/Strata` (branch `ep2-on-main`).
+- the released q4_lite package (engine 0.1.100) is built **before** upstream's
+  TP=2 merge, so only a locally compiled q4_lite engine carries the
+  tensor-parallel path;
+- upstream **v0.2.48+** has TP=2 in source (E13 "Lane 11": `engine/src/.../tp2_*`,
+  `--tp auto` is the engine's default), and the q4_lite geometry is exactly
+  where it is compiled in.
 
 The program is staged through the same component packaging the release
 packages use, so a run config keeps naming `"exe": "component:strata-q4-lite"`
 and gets `qwen4-tp`.
 
-**Turning it on at runtime** is an environment variable in the run config:
+**Turning it on at runtime** needs nothing: upstream's TP=2 is the engine's
+default and it turns itself on when the run config names **two matched
+cards**. The serve layer's `--layer-split auto` does not get in the way — the
+engine drops the split itself once TP=2 is active.
 
-```yaml
-env:
-  - STRATA_EP2=1
-```
-
-**EP2 constraints** (the engine refuses to start otherwise): exactly **two**
-CUDA cards, **batch 1**, and no DFlash2 / `--layer-split` / `--peer-device` at
-the same time. P2P is not required — the engine probes it at startup and falls
-back to a host mailbox (measured 7.1 vs 8.4 us per all-reduce). EP2 also gives
-up the cross-card pipelined prefill, so long prompts prefill slower than the
-layer split does.
+**TP=2 constraints** (the engine falls back to the layer split otherwise):
+exactly **two** CUDA cards, **batch 1** (`--batch` / `--batch-mtp` off), and
+no `--peer-device` / `--expert-cache-device*` at the same time.
 
 ## Basalt-Ampere (the Basalt engine on sm_86)
 

@@ -39,9 +39,9 @@ INCLUDE_STRATA="${INCLUDE_STRATA:-1}"
 INCLUDE_Q4LITE="${INCLUDE_Q4LITE:-1}"
 # Qwen4-35B-A3B on the TP engine: the q4_lite shape COMPILED from the source
 # (the main engine built for that geometry) as qwen4-tp. It replaces the
-# signed release package (INCLUDE_Q4LITE), which no longer ships a CUDA
-# q4_lite package and never carried the tensor+expert parallel path.
-STRATA_BUILD_Q4LITE_TP="${STRATA_BUILD_Q4LITE_TP:-0}"
+# signed release package (INCLUDE_Q4LITE), whose engine is built before
+# upstream's TP=2 merge and so carries no tensor-parallel path.
+STRATA_BUILD_Q4LITE_TP="${STRATA_BUILD_Q4LITE_TP:-1}"
 # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) runs on the nemochonk geometry, a
 # program of its own (strata-nemochonk). It comes from the same signed release
 # package the Strata build already resolves, so it costs no compile time.
@@ -575,11 +575,12 @@ fi
 # Resolve Strata ref. Always "latest" unless a caller overrides it: follow
 # Strata's newest GitHub release so every build (manual, push, and the 3-day
 # cron) picks up the current engine without anyone remembering to bump a pin.
-# The Strata source this image builds from. It is a FORK, not upstream: the
-# Qwen4 TP engine (two-card tensor+expert parallelism) exists upstream only as
-# the community PR Niko1221/Strata#9420, merged onto upstream v0.2.35 on this
-# fork (branch ep2-on-main). The terminal/ tree comes from the same commit,
-# so the engine and the server never disagree (install-strata.sh hashes both).
+# The Strata source this image builds from: the official upstream
+# (Niko1221/Strata). The Qwen4 TP engine (upstream's 2-GPU TP=2 path,
+# v0.2.48+) is compiled HERE from the same tree, because the released q4_lite
+# package is built before that merge. The terminal/ tree comes from the same
+# commit, so the engine and the server never disagree (install-strata.sh
+# hashes both).
 STRATA_REPO="${STRATA_REPO:-https://github.com/Niko1221/Strata.git}"
 STRATA_REF="${STRATA_REF:-latest}"
 STRATA_RELEASE_TAG=""

@@ -34,10 +34,10 @@ on:
         required: false
         default: ""
       include_q4lite_tp:
-        description: "Build the Qwen4 q4_lite shape as the self-built TP engine (qwen4-tp, two-card tensor+expert parallel). Off: the image uses the official release package."
+        description: "Build the Qwen4 q4_lite shape as the self-built TP engine (qwen4-tp, upstream's 2-GPU TP=2 path). Default: on."
         type: boolean
         required: false
-        default: false
+        default: true
       channel:
         description: "Image channel: 'stable' (upstream release tags) or 'nightly' (upstream HEAD)"
         type: choice
@@ -239,10 +239,9 @@ jobs:
           # the one consumer (the Llama-Swap container) never has to be touched.
           # On push/schedule the inputs are empty, so the default channel
           # (nightly) applies. strata_ref pins Strata explicitly.
-          # The Qwen4 TP engine lives on a fork of upstream (upstream carries no
-          # EP2 at all), so the default ref is that fork's merged branch. The channel
-          # choice no longer drives STRATA_REF: stable/nightly only picks the vLLM
-          # wheel flavour now.
+          # Strata itself is always the official upstream (Niko1221/Strata), by
+          # release tag. The channel choice no longer drives STRATA_REF:
+          # stable/nightly only picks the vLLM wheel flavour now.
           STRATA_REF: ${{ inputs.strata_ref || 'latest' }}
           VLLM_NIGHTLY: ${{ inputs.channel == 'stable' && '0' || '1' }}
           # Authenticate the api.github.com release lookups in
@@ -275,15 +274,15 @@ jobs:
           # The Flash-Next main engine: OFF by default. The image serves Qwen4 on the
           # TP engine (qwen4-tp), so the main engine only costs image size here.
           STRATA_BUILD_ENGINE: ${{ inputs.include_strata_engine == true && '1' || '0' }}
-          # Qwen4-35B-A3B's q4_lite shape now comes from STRATA_BUILD_Q4LITE_TP
-          # (compiled here, carrying the two-card tensor+expert parallel path),
-          # so the signed release package is OFF: the v0.2.35 feed carries no CUDA
-          # q4_lite package at all. Turn INCLUDE_Q4LITE on only for an offline runner
-          # that still has the signed package.
+          # Qwen4-35B-A3B's q4_lite shape comes from STRATA_BUILD_Q4LITE_TP
+          # (compiled here, carrying upstream's TP=2 path). The signed release
+          # package is the fallback: when the TP engine is on, the build skips
+          # it so the shape folder holds exactly one engine.
           INCLUDE_Q4LITE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_q4lite == true) && '1' || '0' }}
           # The Qwen4 TP engine: the q4_lite shape compiled from the same source
-          # tree as the main engine. Default on - it is what this image serves.
-          STRATA_BUILD_Q4LITE_TP: ${{ (github.event_name == 'workflow_dispatch' && inputs.include_q4lite_tp == true) && '1' || '0' }}
+          # tree as the main engine (upstream's TP=2 path). Default on - it is
+          # what this image serves; the signed release package is skipped then.
+          STRATA_BUILD_Q4LITE_TP: ${{ (github.event_name == 'workflow_dispatch' && inputs.include_q4lite_tp == false) && '0' || '1' }}
           # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) is OFF: this image serves the
           # Qwen TP engine, and the shape package is a separate signed download.
           INCLUDE_NEMOCHONK: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_nemochonk == true) && '1' || '0' }}
