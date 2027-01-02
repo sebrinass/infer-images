@@ -37,11 +37,8 @@ INCLUDE_STRATA="${INCLUDE_STRATA:-1}"
 # Strata build already resolves (no second geometry compile). --no-q4lite for an
 # offline runner or a release whose feed has no q4_lite package for the CUDA major.
 INCLUDE_Q4LITE="${INCLUDE_Q4LITE:-1}"
-# Qwen4-35B-A3B on the TP engine: the q4_lite shape COMPILED from the source
-# (the main engine built for that geometry) as qwen4-tp. It replaces the
-# signed release package (INCLUDE_Q4LITE), whose engine is built before
-# upstream's TP=2 merge and so carries no tensor-parallel path.
-STRATA_BUILD_Q4LITE_TP="${STRATA_BUILD_Q4LITE_TP:-1}"
+# Qwen4-35B-A3B's q4_lite shape (INCLUDE_Q4LITE): the signed release package,
+# which carries upstream's TP=2 path.
 # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) runs on the nemochonk geometry, a
 # program of its own (strata-nemochonk). It comes from the same signed release
 # package the Strata build already resolves, so it costs no compile time.
@@ -725,7 +722,6 @@ for pair in "llama.cpp:${INCLUDE_LLAMA}" \
             "SGLang:${INCLUDE_SGLANG}" \
             "Strata runtime:${INCLUDE_STRATA_RUNTIME}" \
             "Strata engine:${STRATA_BUILD_ENGINE}" \
-            "Qwen4-35B-A3B (TP engine):${STRATA_BUILD_Q4LITE_TP}" \
             "Tela:${INCLUDE_TELA}" \
             "Qwen4-35B-A3B (release pkg):${INCLUDE_Q4LITE}" \
             "NemoChonk-Nano-95B-A7B:${INCLUDE_NEMOCHONK}" \
@@ -764,7 +760,6 @@ BUILD_ARGS=(
     --build-arg "INCLUDE_STRATA_RUNTIME=${INCLUDE_STRATA_RUNTIME}"
     --build-arg "STRATA_BUILD_ENGINE=${STRATA_BUILD_ENGINE}"
     --build-arg "INCLUDE_Q4LITE=${INCLUDE_Q4LITE}" \
-    --build-arg "STRATA_BUILD_Q4LITE_TP=${STRATA_BUILD_Q4LITE_TP}" \
     --build-arg "INCLUDE_TELA=${INCLUDE_TELA}" \
     --build-arg "TELA_VERSION=${TELA_VERSION}" \
     --build-arg "TELA_CUDA=${TELA_CUDA}" \
@@ -866,7 +861,6 @@ if ! docker run --rm --entrypoint bash \
     -e INCLUDE_SGLANG="$INCLUDE_SGLANG" -e INCLUDE_STRATA="$INCLUDE_STRATA" \
     -e INCLUDE_STRATA_RUNTIME="$INCLUDE_STRATA_RUNTIME" -e STRATA_BUILD_ENGINE="$STRATA_BUILD_ENGINE" \
     -e INCLUDE_Q4LITE="$INCLUDE_Q4LITE" \
-    -e STRATA_BUILD_Q4LITE_TP="$STRATA_BUILD_Q4LITE_TP" \
     -e INCLUDE_NEMOCHONK="$INCLUDE_NEMOCHONK" \
     -e INCLUDE_BASALT="$INCLUDE_BASALT" \
     -e BASALT_QWEN4="$BASALT_QWEN4" \
@@ -942,18 +936,6 @@ if ! docker run --rm --entrypoint bash \
         else
             echo "strata-vision: not built"
         fi
-        if [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
-            q4tp_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-q4-lite\", dict(backend=\"cuda\")))")
-            test -x "$q4tp_exe"
-            case "$(basename "$q4tp_exe")" in
-                qwen4-tp) ;;
-                *) echo "ERROR: expected the qwen4-tp program, got $(basename "$q4tp_exe")" >&2; exit 1 ;;
-            esac
-            echo "strata-q4-lite (TP): $q4tp_exe"
-            ls -1 "$(dirname "$q4tp_exe")"
-        else
-            echo "strata-q4-lite (TP): disabled (STRATA_BUILD_Q4LITE_TP=0)"
-        fi
         if [ "$INCLUDE_Q4LITE" = "1" ]; then
             q4_exe=$(PYTHONPATH=/opt/strata/terminal /opt/strata/terminal/.venv/bin/python -c "from strata_control import engine_component as e; print(e.expand(\"component:strata-q4-lite\", {\"backend\": \"cuda\"}))")
             test -x "$q4_exe"
@@ -962,6 +944,12 @@ if ! docker run --rm --entrypoint bash \
             # early and the whole verification script then fails to parse.
             echo "strata-q4-lite: $q4_exe"
             ls -1 "$(dirname "$q4_exe")"
+            # The Qwen4 engine must carry the upstream TP=2 path: the image
+            # serves Qwen4 on two cards, and an engine without it would only
+            # pretend to do tensor parallelism.
+            grep -a -q -- "--tp" "$q4_exe" \
+                || { echo "ERROR: the q4_lite engine carries no TP=2 path" >&2; exit 1; }
+            echo "strata-q4-lite: the engine carries the TP=2 path"
         else
             echo "strata-q4-lite: disabled (INCLUDE_Q4LITE=0)"
         fi

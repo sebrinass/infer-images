@@ -33,11 +33,6 @@ on:
         description: "Strata ref override: 'latest' release, 'main' HEAD, tag or commit (empty = follow the channel)"
         required: false
         default: ""
-      include_q4lite_tp:
-        description: "Build the Qwen4 q4_lite shape as the self-built TP engine (qwen4-tp, upstream's 2-GPU TP=2 path). Default: on."
-        type: boolean
-        required: false
-        default: true
       channel:
         description: "Image channel: 'stable' (upstream release tags) or 'nightly' (upstream HEAD)"
         type: choice
@@ -271,20 +266,15 @@ jobs:
           # The main engine is now a separate switch from the runtime: the image
           # this repo's consumer actually runs is Qwen4-only, so the ~20 min
           # sm_86 CUDA compile of the Flash-Next shape is opt-in.
-          # The Flash-Next main engine: OFF by default. The image serves Qwen4 on the
-          # TP engine (qwen4-tp), so the main engine only costs image size here.
+          # The Flash-Next main engine: OFF by default. The image serves Qwen4 on
+          # the q4_lite shape, so the main engine only costs image size here.
           STRATA_BUILD_ENGINE: ${{ inputs.include_strata_engine == true && '1' || '0' }}
-          # Qwen4-35B-A3B's q4_lite shape comes from STRATA_BUILD_Q4LITE_TP
-          # (compiled here, carrying upstream's TP=2 path). The signed release
-          # package is the fallback: when the TP engine is on, the build skips
-          # it so the shape folder holds exactly one engine.
+          # Qwen4-35B-A3B's q4_lite shape: the signed release package, which
+          # carries upstream's TP=2 path (v0.2.48+). The build verifies the
+          # staged engine for that path and fails without it.
           INCLUDE_Q4LITE: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_q4lite == true) && '1' || '0' }}
-          # The Qwen4 TP engine: the q4_lite shape compiled from the same source
-          # tree as the main engine (upstream's TP=2 path). Default on - it is
-          # what this image serves; the signed release package is skipped then.
-          STRATA_BUILD_Q4LITE_TP: ${{ (github.event_name == 'workflow_dispatch' && inputs.include_q4lite_tp == false) && '0' || '1' }}
-          # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) is OFF: this image serves the
-          # Qwen TP engine, and the shape package is a separate signed download.
+          # NemoChonk-Nano-95B-A7B (Mistral 5 Nano) is OFF: this image serves
+          # Qwen4, and the shape package is a separate signed download.
           INCLUDE_NEMOCHONK: ${{ (github.event_name != 'workflow_dispatch' || inputs.include_nemochonk == true) && '1' || '0' }}
           # Tela: the prebuilt release archive, pinned; cu134 needs an NVIDIA driver
           # with CUDA 13.0+.

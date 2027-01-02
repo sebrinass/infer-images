@@ -20,11 +20,10 @@
 #        activates on a 2x A2 pair, so off by default: it only costs build time)
 #        STRATA_BUILD_Q4LITE=1 also stages Qwen4-35B-A3B's q4_lite shape engine
 #        (default 1: fetched as the signed package the release ships, not built)
-#        STRATA_BUILD_Q4LITE_TP=1 builds Qwen4-35B-A3B's q4_lite shape HERE, from
-#        the same source tree, as the TP engine (qwen4-tp: the main engine
-#        compiled for the q4_lite geometry, so it carries upstream's TP=2
-#        path - the released q4_lite package is built before that merge).
-#        Default 1: it replaces the signed release package.
+#        That signed package carries upstream's TP=2 path (v0.2.48+) and is
+#        compiled with the wide window upstream's own packaging script asks for
+#        (window_max_t >= 128), which the TP path needs. The build checks the
+#        staged engine for the TP path and fails without it.
 #        STRATA_BUILD_NEMOCHONK=1 also stages NemoChonk-Nano-95B-A7B's nemochonk
 #        shape engine (default 1: the signed release package as well, fetched by
 #        this image's own fetch-nemochonk.py - upstream's fetch-engines.py does
@@ -69,12 +68,11 @@ STRATA_VISION="${STRATA_BUILD_VISION:-0}"
 STRATA_VISION_CUDA="${STRATA_BUILD_VISION_CUDA:-1}"
 STRATA_SPLIT="${STRATA_BUILD_SPLIT:-0}"
 STRATA_BUILD_Q4LITE="${STRATA_BUILD_Q4LITE:-1}"
-# Qwen4-35B-A3B on the TP engine: the q4_lite geometry COMPILED here (the main
-# engine built for that shape) instead of fetched as a signed release package.
-# One reason: the released q4_lite package (engine 0.1.100) is built BEFORE
-# upstream's TP=2 merge, so only a locally compiled q4_lite engine carries the
-# tensor-parallel path. Upstream v0.2.48+ has it in source.
-STRATA_BUILD_Q4LITE_TP="${STRATA_BUILD_Q4LITE_TP:-1}"
+# The signed q4_lite package IS the Qwen4 engine: it carries upstream's TP=2
+# path (v0.2.48+) and upstream builds it with the wide window its own
+# packaging script requires (STRATA_WINDOW_MAX_T=128). A narrow window
+# overflows the engine's verify arrays and it dies at startup, so the build
+# verifies the staged engine for the TP path and refuses to ship one without.
 STRATA_BUILD_NEMOCHONK="${STRATA_BUILD_NEMOCHONK:-1}"
 # 0 = do not compile the main engine (Qwen3.8-Flash-Next shape) and do not ship
 # its component. The terminal runtime, the vision encoder and q4_lite stay: a
@@ -84,7 +82,7 @@ SRC=/src/Strata
 VENV="${SRC}/terminal/.venv"
 
 # exported: the staging heredoc below runs as a child process and reads these
-export STRATA_ARCH STRATA_VISION STRATA_VISION_CUDA STRATA_SPLIT STRATA_BUILD_Q4LITE STRATA_BUILD_Q4LITE_TP STRATA_BUILD_NEMOCHONK STRATA_BUILD_ENGINE
+export STRATA_ARCH STRATA_VISION STRATA_VISION_CUDA STRATA_SPLIT STRATA_BUILD_Q4LITE STRATA_BUILD_NEMOCHONK STRATA_BUILD_ENGINE
 # this script's own folder: fetch-nemochonk.py lives beside it
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -181,33 +179,6 @@ read -r -a build_targets <<< "$targets"
 "$VENV/bin/cmake" --build build --target "${build_targets[@]}" -j "$(nproc)"
 else
     echo "--- engine: skipped (STRATA_BUILD_ENGINE=0), q4_lite only"
-fi
-
-# --- Qwen4-35B-A3B on the TP engine: the q4_lite geometry, compiled here.
-#     Same configure line as the main engine plus -DSTRATA_GEOMETRY=q4_lite, and
-#     its own build tree: a build tree carries exactly one geometry, so the
-#     flash_next engine and the q4_lite one cannot share one. The program keeps
-#     the name `strata` inside its own tree; the staged copy is renamed
-#     qwen4-tp so it cannot be mistaken for the flash_next engine staged as
-#     `strata`. Upstream's TP=2 needs no switch: the q4_lite engine turns it on
-#     by itself on a matched 2-GPU pair (--tp auto is its default) and drops
-#     the serve layer's --layer-split auto by itself. ---
-if [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
-    cd "$SRC"
-    "$VENV/bin/cmake" -G Ninja -S engine -B build-q4lite -DCMAKE_BUILD_TYPE=Release \
-        "-DCMAKE_MAKE_PROGRAM=${NINJA_BIN}" \
-        -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
-        -DSTRATA_EXPERIMENTAL_SM60=$sm60 \
-        -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON \
-        -DGGML_CCACHE=OFF \
-        -DSTRATA_GEOMETRY=q4_lite \
-        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_SKIP_BUILD_RPATH=OFF \
-        '-DCMAKE_INSTALL_RPATH=$ORIGIN' \
-        "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"
-    "$VENV/bin/cmake" --build build-q4lite --target strata -j "$(nproc)"
-    echo "--- q4_lite TP engine: built build-q4lite/strata"
-else
-    echo "--- q4_lite TP engine: skipped (STRATA_BUILD_Q4LITE_TP=0)"
 fi
 
 if [ "$STRATA_VISION" = "1" ]; then
@@ -365,12 +336,10 @@ rm -rf "$components" "$stage_root"
 mkdir -p "$components/engine" "$stage_root"
 
 package_component() {
-    # name = the program name inside the package; entrypoint = the name
-    # package_engine.py records as the package's exe. They are the same for the
-    # main engine (strata) and different for the TP engine (qwen4-tp), so the
+    # name = the program name inside the package and the package's exe: the
     # manifest points at the program the run config should launch.
-    local name="$1" shape="$2" binary="$3" stage="$4" entrypoint="${5:-strata}"
-    local out="$6"
+    local name="$1" shape="$2" binary="$3" stage="$4"
+    local out="$5"
     mkdir -p "$stage"
     cp "$binary" "$stage/$name"
     cp "$SRC/terminal/engine/BUILD.json" "$stage/BUILD.json"
@@ -398,7 +367,7 @@ package_component() {
         --platform linux-x86_64 --variant "cuda${cudamajor}"
         --min-driver "nvidia=${mindriver}" --build-id "$build_id"
         --include SYSTEM-LIBS.txt --include 'licenses/*'
-        --entrypoint "$entrypoint"
+        --entrypoint "$name"
         "${arch_args[@]}"
     )
     if [ -n "$shape" ]; then
@@ -408,23 +377,10 @@ package_component() {
 }
 
 if [ "$STRATA_BUILD_ENGINE" = "1" ]; then
-    package_component strata "" "$SRC/build/strata" "$stage_root/main" strata "$components/engine"
+    package_component strata "" "$SRC/build/strata" "$stage_root/main" "$components/engine"
 else
     echo "--- components: strata-engine not packaged (STRATA_BUILD_ENGINE=0)"
     rmdir "$components/engine" 2>/dev/null || true
-fi
-
-# --- the Qwen4 TP engine, staged as a q4_lite component: the same
-#     package_component path the release packages go through, so the runtime
-#     resolves "component:strata-q4-lite" to it exactly as it did to the signed
-#     package (same manifest, same engine-component.json, same shape). Only the
-#     program name differs - qwen4-tp instead of strata - so a run config that
-#     names the component keeps working and the flash_next engine stays
-#     `strata`. ---
-if [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
-    mkdir -p "$components/shapes/q4_lite/engine"
-    package_component qwen4-tp "q4_lite" "$SRC/build-q4lite/strata" "$stage_root/q4lite" qwen4-tp "$components/shapes/q4_lite/engine"
-    echo "qwen4-tp staged: $(ls -1 "$components"/shapes/q4_lite/engine/)"
 fi
 
 # --- Qwen4-35B-A3B: the q4_lite geometry is a second program beside the engine
@@ -432,11 +388,8 @@ fi
 #     CMake project the main one never builds). Strata ships that pair as a signed
 #     package in every release, so fetch it from the tag the engine came from:
 #     no second geometry compile, no pin, and the package carries the machine
-#     code of this CUDA major. It is the FALLBACK: when the TP engine is built
-#     here (STRATA_BUILD_Q4LITE_TP=1, the default) this package is skipped -
-#     one shape folder, one engine, so component:strata-q4-lite never has two
-#     candidates to choose between.
-#     carry it). The flavor follows the base image's CUDA major (cudamajor).
+#     code of this CUDA major. That package carries upstream's TP=2 path.
+#     The flavor follows the base image's CUDA major (cudamajor).
 #     Where the runtime looks: components/shapes/<shape>/engine/<folder>/ - beside
 #     components/engine/, never inside it (shape_engine.py refuses a copy there).
 #     The run config's "exe": "component:strata-q4-lite" resolves to the package's
@@ -452,7 +405,7 @@ if [ -z "$pkg_tag" ]; then
     esac
 fi
 
-if [ "$STRATA_BUILD_Q4LITE" = "1" ] && [ "$STRATA_BUILD_Q4LITE_TP" != "1" ]; then
+if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
     q4_tag="$pkg_tag"
     [ -n "$q4_tag" ] || {
         echo "ERROR: STRATA_BUILD_Q4LITE=1 needs the release tag the engine came from." >&2
@@ -476,11 +429,33 @@ if [ "$STRATA_BUILD_Q4LITE" = "1" ] && [ "$STRATA_BUILD_Q4LITE_TP" != "1" ]; the
     cp -a "$q4_shape"/. "$components/shapes/q4_lite/engine/"
     rm -rf "$q4_out"
     echo "q4_lite staged: $(ls -1 "$components"/shapes/q4_lite/engine/)"
-elif [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
-    # The self-built TP engine IS the q4_lite shape engine, and it carries the
-    # TP=2 path the released package does not have. The signed package is
-    # skipped here so the shape folder holds exactly one engine.
-    echo "q4_lite: the self-built TP engine (qwen4-tp) replaces the signed package"
+    # The Qwen4 engine must really carry upstream's TP=2 path. A package
+    # without it would serve Qwen4 on one card while the log claims tensor
+    # parallelism, so the build refuses to ship one. The package's engine
+    # program is named "strata" (the .strata host beside it is
+    # "strata-q4-lite").
+    q4_engine=$(find "$components/shapes/q4_lite/engine" -type f -name strata | head -1)
+    [ -n "$q4_engine" ] || {
+        echo "ERROR: the q4_lite package carries no engine program named strata" >&2
+        echo "       (the package layout changed - update this check)" >&2
+        exit 1
+    }
+    grep -a -q -- "--tp" "$q4_engine" || {
+        echo "ERROR: the q4_lite engine carries no TP=2 path" >&2
+        echo "       $q4_engine - refusing to ship a Qwen4 engine that cannot" >&2
+        echo "       do tensor parallelism." >&2
+        exit 1
+    }
+    echo "q4_lite: TP=2 path verified in the signed package ($q4_engine)"
+    # What upstream's own packaging script records about this build (the
+    # window size and the guard that goes with it). Best effort: the engine
+    # wants a GPU for some of it, so a failure here is not fatal.
+    q4_info=$(LD_LIBRARY_PATH="$(dirname "$q4_engine")" timeout 60 "$q4_engine" --build-info 2>/dev/null || true)
+    if [ -n "$q4_info" ]; then
+        echo "q4_lite engine --build-info: $(echo "$q4_info" | head -c 600)"
+    else
+        echo "q4_lite engine --build-info: not available here (ignored)"
+    fi
 fi
 
 # --- NemoChonk-Nano-95B-A7B (Mistral 5 Nano): the nemochonk geometry is a
@@ -520,7 +495,7 @@ if [ "$STRATA_BUILD_NEMOCHONK" = "1" ]; then
 fi
 
 package_dirs=("$components"/engine/*/)
-if [ "$STRATA_BUILD_Q4LITE" = "1" ] || [ "$STRATA_BUILD_Q4LITE_TP" = "1" ]; then
+if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
     package_dirs+=("$components"/shapes/q4_lite/engine/*/)
 fi
 if [ "$STRATA_BUILD_NEMOCHONK" = "1" ]; then
@@ -535,7 +510,7 @@ rm -rf "$stage_root"
 
 # --- stage the install tree (build dirs are build-time only) ---
 cd "$SRC"
-rm -rf build build-q4lite build-vision build-vision-cuda build-split
+rm -rf build build-vision build-vision-cuda build-split
 mkdir -p /install/strata
 cp -a "$SRC"/. /install/strata/
 

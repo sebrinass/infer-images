@@ -39,7 +39,6 @@ CONTENT_RULES = [
     ("vllm serve", "INCLUDE_VLLM"),
     ("/opt/strata", "INCLUDE_STRATA"),
     ("strata-q4-lite", "INCLUDE_Q4LITE"),
-    ("qwen4-tp", "STRATA_BUILD_Q4LITE_TP"),
     ("strata-nemochonk", "INCLUDE_NEMOCHONK"),
     # Basalt: the engine's install root is /opt/basalt and the launcher is
     # basalt-serve. The two model entries are matched by their OWN names

@@ -20,14 +20,11 @@ placeholders (the code is ready, the components are not built).
   - the main engine, i.e. the Qwen3.8-Flash-Next shape (`STRATA_BUILD_ENGINE`,
     `--strata-engine` / `--no-strata-engine`) — compiled from source, ~20 min of
     CUDA (sm_86 since 2026-12-21). Default-on for push and scheduled builds;
-  - Qwen4-35B-A3B on the **TP engine** (`STRATA_BUILD_Q4LITE_TP`) — the same
-    source tree compiled for the q4_lite geometry and staged as `qwen4-tp`,
-    carrying upstream's 2-GPU **TP=2** path (v0.2.48+). Another ~20 min of
-    CUDA. Default-on;
   - Qwen4-35B-A3B from the signed release package (`INCLUDE_Q4LITE`,
-    `--q4lite` / `--no-q4lite`) — the **fallback**: when the TP engine is on
-    (the default) this package is skipped, so the shape folder holds exactly
-    one engine.
+    `--q4lite` / `--no-q4lite`) — the q4_lite shape engine, which carries
+    upstream's 2-GPU **TP=2** path (v0.2.48+). No second geometry compile:
+    the release ships it as a signed package. The build verifies that the
+    staged engine really has the TP path and fails when it does not.
   `--no-strata` remains the master switch and turns all three off.
 
   The Strata source is the **official upstream** (`Niko1221/Strata`), always by
@@ -112,22 +109,21 @@ A bind-mounted config is NOT touched — keep it in sync manually.
   (cu130/cu126) needs re-solving against the cu135 index before either is
   turned on.
 
-## The Qwen4 TP engine (qwen4-tp)
+## Qwen4 and the TP=2 path
 
-Qwen4-35B-A3B runs on the q4_lite geometry. This image **compiles** that
-shape from the same source tree as the main engine instead of downloading a
-signed package, and stages it as `qwen4-tp`:
+Qwen4-35B-A3B runs on the q4_lite geometry, a shape of its own that the
+release ships as a **signed package**. This image fetches that package (no
+second geometry compile) and checks it before it ships:
 
-- the released q4_lite package (engine 0.1.100) is built **before** upstream's
-  TP=2 merge, so only a locally compiled q4_lite engine carries the
-  tensor-parallel path;
-- upstream **v0.2.48+** has TP=2 in source (E13 "Lane 11": `engine/src/.../tp2_*`,
-  `--tp auto` is the engine's default), and the q4_lite geometry is exactly
-  where it is compiled in.
+- the package carries upstream's TP=2 path (`--tp auto` is the engine's
+  default) — the build greps the staged engine for it and **fails** when it
+  is missing, so an image never claims tensor parallelism it cannot do;
+- upstream builds the q4_lite CUDA package with the wide window it requires
+  (`STRATA_WINDOW_MAX_T=128`), which the TP path needs: a narrow window
+  overflows the engine's verify arrays and it dies at startup.
 
-The program is staged through the same component packaging the release
-packages use, so a run config keeps naming `"exe": "component:strata-q4-lite"`
-and gets `qwen4-tp`.
+The package is staged through the same component packaging the release
+packages use, so a run config keeps naming `"exe": "component:strata-q4-lite"`.
 
 **Turning it on at runtime** needs nothing: upstream's TP=2 is the engine's
 default and it turns itself on when the run config names **two matched
