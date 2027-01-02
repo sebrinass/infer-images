@@ -573,11 +573,10 @@ fi
 # Strata's newest GitHub release so every build (manual, push, and the 3-day
 # cron) picks up the current engine without anyone remembering to bump a pin.
 # The Strata source this image builds from: the official upstream
-# (Niko1221/Strata). The Qwen4 TP engine (upstream's 2-GPU TP=2 path,
-# v0.2.48+) is compiled HERE from the same tree, because the released q4_lite
-# package is built before that merge. The terminal/ tree comes from the same
-# commit, so the engine and the server never disagree (install-strata.sh
-# hashes both).
+# (Niko1221/Strata). The Qwen4 shape engine (q4_lite, the one with upstream's
+# 2-GPU TP=2 path) comes from the signed release package, fetched by tag; the
+# terminal/ tree comes from the same commit, so the engine and the server
+# never disagree (install-strata.sh hashes both).
 STRATA_REPO="${STRATA_REPO:-https://github.com/Niko1221/Strata.git}"
 STRATA_REF="${STRATA_REF:-latest}"
 STRATA_RELEASE_TAG=""
@@ -593,36 +592,22 @@ else
     STRATA_HASH=$(resolve_ref "${STRATA_REPO}" "${STRATA_REF}") || exit 1
     echo "strata: ${STRATA_REF} -> ${STRATA_HASH}"
     # The q4_lite engine package is a release asset, fetched by tag - the hash has
-    # none. Keep the tag when we resolved one ("latest" ends up here as v0.2.27);
-    # a caller that pinned a commit leaves it empty and install-strata.sh stops
-    # with the two ways out rather than fetching a package for the wrong engine.
+    # none. Keep the tag when we resolved one ("latest" ends up here as v0.2.27).
     case "${STRATA_REF}" in
         v[0-9]*) STRATA_RELEASE_TAG="${STRATA_REF}" ;;
     esac
-    # A build from a BRANCH has no release assets either: the nightly channel
-    # builds Strata's main HEAD, so the shape engine packages (q4_lite,
-    # nemochonk) are taken from the newest release instead. They are separate
-    # programs from the engine beside it (the qwen4exp and the nemochonk
-    # geometries), and the newest released one is the closest match. An
-    # explicit commit pin still leaves the tag empty, so install-strata.sh stops
-    # loudly rather than pairing an engine with a foreign package.
+    # Any other ref - a branch on the upstream repo, "latest", or a pinned
+    # commit - has no release assets of its own, so the shape engine packages
+    # (q4_lite, nemochonk) are taken from the newest published release. They
+    # are separate programs from the engine beside them (the qwen4exp and the
+    # nemochonk geometries), so the newest released one is the closest match,
+    # and the build prints where they came from.
     if [[ -z "${STRATA_RELEASE_TAG}" && ( "${INCLUDE_Q4LITE}" == "1" || "${INCLUDE_NEMOCHONK}" == "1" ) ]]; then
-        # The shape engine packages (q4_lite, nemochonk) are release ASSETS:
-        # they come from a published release, never from a branch. So any ref
-        # that is not a release tag - a branch on the upstream repo or on our
-        # fork, "latest", or a pinned commit - takes the newest published
-        # release's packages. They are separate programs from the engine beside
-        # them (the qwen4exp and the nemochonk geometries), so the newest
-        # released one is the closest match. An explicit commit pin still leaves
-        # the tag empty, so install-strata.sh stops loudly rather than pairing an
-        # engine with a foreign package.
-        if [[ ! "${STRATA_REF}" =~ ^[0-9a-f]{40}$ ]]; then
-            STRATA_RELEASE_TAG=$(resolve_latest_strata_release)
-            [[ -n "$STRATA_RELEASE_TAG" ]] || {
-                echo "ERROR: could not resolve a Strata release tag for the shape engine packages" >&2
-                exit 1; }
-            echo "strata: shape engine packages (q4_lite, nemochonk) taken from release ${STRATA_RELEASE_TAG}"
-        fi
+        STRATA_RELEASE_TAG=$(resolve_latest_strata_release)
+        [[ -n "$STRATA_RELEASE_TAG" ]] || {
+            echo "ERROR: could not resolve a Strata release tag for the shape engine packages" >&2
+            exit 1; }
+        echo "strata: shape engine packages (q4_lite, nemochonk) taken from release ${STRATA_RELEASE_TAG}"
     fi
 fi
 

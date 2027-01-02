@@ -434,8 +434,8 @@ if [ "$STRATA_BUILD_Q4LITE" = "1" ]; then
     # parallelism, so the build refuses to ship one. The package's engine
     # program is named "strata" (the .strata host beside it is
     # "strata-q4-lite").
-    q4_engine=$(find "$components/shapes/q4_lite/engine" -type f -name strata | head -1)
-    [ -n "$q4_engine" ] || {
+    q4_engine=$(find "$components/shapes/q4_lite/engine" -name strata | head -1)
+    [ -f "$q4_engine" ] || {
         echo "ERROR: the q4_lite package carries no engine program named strata" >&2
         echo "       (the package layout changed - update this check)" >&2
         exit 1

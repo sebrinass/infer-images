@@ -840,8 +840,8 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
         echo "sglang: disabled (INCLUDE_SGLANG=0)" >> /versions.txt; \
     fi && \
     if [ "$INCLUDE_STRATA" = "1" ] && [ "$INCLUDE_Q4LITE" = "1" ]; then \
-        tp_exe=$(find /opt/strata/components/shapes/q4_lite/engine -type f -name strata | head -1); \
-        [ -n "$tp_exe" ] \
+        tp_exe=$(find /opt/strata/components/shapes/q4_lite/engine -name strata | head -1); \
+        [ -f "$tp_exe" ] \
             || { echo "verify: the q4_lite shape carries no engine program named strata" >&2; exit 1; }; \
         grep -a -q -- "--tp" "$tp_exe" \
             || { echo "verify: the q4_lite engine carries no TP=2 path" >&2; exit 1; }; \
@@ -849,7 +849,7 @@ RUN echo "llama.cpp: ${LLAMA_COMMIT_HASH}" > /versions.txt && \
     fi; \
     if [ "$INCLUDE_STRATA" = "1" ]; then \
         echo "strata: ${STRATA_COMMIT_HASH} (engine arch ${CMAKE_CUDA_ARCHITECTURES:-86})" >> /versions.txt; \
-        q4_engine=$(find /opt/strata/components/shapes/q4_lite/engine -type f -name strata | head -1); \
+        q4_engine=$(find /opt/strata/components/shapes/q4_lite/engine -name strata | head -1); \
         if [ -n "$q4_engine" ]; then \
             echo "qwen4: signed q4_lite package $(basename "$(dirname "$q4_engine")") (TP=2 path verified)" >> /versions.txt; \
         else \
